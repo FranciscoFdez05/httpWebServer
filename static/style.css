@@ -1624,6 +1624,44 @@ input[type="number"]:disabled::-webkit-inner-spin-button {
 .table-plain { border: none; border-radius: 0; box-shadow: none; }
 .table-plain .file-table { background: transparent; }
 
+/* Secciones de texto corrido, sin tarjeta (Conexión y HTTPS). Lo que separa
+   aquí es el aire, no los bordes: poco entre elementos de un mismo apartado y
+   bastante más entre apartados. Va con gap y los márgenes a cero porque en una
+   columna flex los márgenes de párrafos y títulos se suman en vez de
+   fundirse, y cada hueco salía de un tamaño. */
+.panel-main .page-centered { gap: 0.8rem; }
+.panel-main .page-centered > * { margin: 0; }
+.panel-main .page-centered + .page-centered { margin-top: 2.75rem; }
+.panel-main .page-centered > h3 { margin-top: 0.75rem; font-size: 0.95rem; font-weight: 600; }
+
+/* Renglones de unos 75 caracteres: a todo lo ancho del panel cuesta encontrar
+   el principio del siguiente. */
+.panel-main .page-centered .hint {
+  max-width: 42rem;
+  font-size: 0.9rem;
+  line-height: 1.65;
+  text-wrap: pretty;
+}
+.panel-main .page-centered .hint strong { color: var(--text); font-weight: 600; }
+.panel-main .page-centered ol.hint { padding-left: 1.35rem; }
+.panel-main .page-centered ol.hint li { padding-left: 0.25rem; }
+.panel-main .page-centered ol.hint li + li { margin-top: 0.45rem; }
+
+/* Los comandos largos parten de renglón; sin clone, el recuadro quedaría
+   abierto por el corte. */
+.panel-main .page-centered .hint code {
+  overflow-wrap: anywhere;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
+
+/* La huella y las URL no tienen espacios: sin esto, en el móvil se salen. */
+.panel-main .page-centered .props-table td { line-height: 1.5; overflow-wrap: anywhere; }
+.panel-main .page-centered .props-table td:first-child { padding-right: 1rem; }
+
+.panel-main .page-centered .form-plain .hint { margin: 0; }
+.panel-main .page-centered .form-plain .btn { align-self: flex-start; }
+
 @media (max-width: 800px) {
   .panel { grid-template-columns: 1fr; }
   .panel-side { border-right: none; border-bottom: 1px solid var(--border); }
