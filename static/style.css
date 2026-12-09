@@ -1633,6 +1633,31 @@ input[type="number"]:disabled::-webkit-inner-spin-button {
   .panel-main { padding: 1.25rem; }
 }
 
+/* ── Registro de peticiones ──────────────────────────────────────────────── */
+.registro-tabla .col-name a { color: #93c5fd; }
+.registro-filtro { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
+.registro-filtro input {
+  width: 11rem;
+  padding: 0.35rem 0.6rem;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  font-size: 0.85rem;
+  background: var(--bg);
+  color: var(--text);
+}
+.registro-tabla td { white-space: nowrap; }
+/* La ruta la escribe el cliente y puede ser larguísima sin un solo espacio. */
+.registro-tabla .registro-ruta { white-space: normal; overflow-wrap: anywhere; min-width: 14rem; }
+.registro-paginas {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.9rem;
+  padding: 0.9rem;
+  color: var(--text-muted);
+  font-size: 0.85rem;
+}
+
 /* ── Prueba de velocidad (modal) ─────────────────────────────────────────── */
 .modal-speed { max-width: 520px; }
 

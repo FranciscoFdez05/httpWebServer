@@ -2,6 +2,7 @@ import configparser
 import io
 import ipaddress
 import logging
+import math
 import mimetypes
 import os
 import re
@@ -33,6 +34,7 @@ from werkzeug.utils import secure_filename
 from PIL import Image
 from pypdf import PdfReader, PdfWriter
 
+import accesos
 import actualizacion
 import ajustes
 import estado
@@ -425,6 +427,26 @@ if not SECURE_COOKIES and not TLS.httpsActivo():
         "proxy con TLS delante y BEHIND_PROXY=true en .env."
     )
 
+
+# Se registra antes que CSRFProtect a propósito: su gancho lee el formulario, y
+# a una dirección bloqueada no se le acepta ni el cuerpo de una subida.
+@app.before_request
+def rechazarDireccionBloqueada() -> Response | None:
+    """Corta con un 403 las peticiones de las direcciones bloqueadas.
+
+    /api/health queda fuera: lo consultan Docker y docker-update.sh, y bloquear
+    sin querer la red interna de Docker haría pasar por caído un servidor sano.
+
+    Returns:
+        La respuesta 403, o None para seguir con la petición.
+    """
+    if request.endpoint == "health":
+        return None
+    if not accesos.estaBloqueada(request.remote_addr, accesos.RepositorioBloqueos(get_db()).redes()):
+        return None
+    return Response("Acceso bloqueado por el administrador.\n", status=403, mimetype="text/plain")
+
+
 login_manager = LoginManager(app)
 login_manager.login_view = "login"
 # "basic" (por defecto) y no "strong": en LAN la IP del cliente cambia al
@@ -575,7 +597,39 @@ def log_request(response):
         user,
         took_ms,
     )
+    guardarEnRegistro(response, took_ms)
     return response
+
+
+def guardarEnRegistro(response: Response, duracionMs: float) -> None:
+    """Apunta la petición en el registro que se ve en Ajustes.
+
+    Un fallo aquí no puede estropear una respuesta que ya está hecha, así que
+    el error de base de datos se queda en el log.
+
+    Args:
+        response: Respuesta ya construida.
+        duracionMs: Tiempo de proceso en milisegundos.
+    """
+    if request.path in accesos.RUTAS_SIN_REGISTRO:
+        return
+    peticion = accesos.Peticion(
+        ip=ip_cliente(),
+        usuario=current_user.username if current_user.is_authenticated else "",
+        metodo=request.method,
+        ruta=request.path,
+        codigo=response.status_code,
+        duracionMs=round(duracionMs),
+    )
+    try:
+        db = get_db()
+        # La conexión es la de la petición: si la vista falló a mitad de una
+        # escritura, el commit del registro confirmaría ese trabajo a medias.
+        if db.in_transaction:
+            db.rollback()
+        accesos.RepositorioPeticiones(db).registrar(peticion, ahora())
+    except sqlite3.Error:
+        log.warning("No se pudo guardar la petición en el registro", exc_info=True)
 
 
 def conectar(ruta):
@@ -655,6 +709,7 @@ def init_db():
             ON login_attempts (ip, attempted_at);
         """
     )
+    db.executescript(accesos.ESQUEMA)
     existing_columns = {row["name"] for row in db.execute("PRAGMA table_info(files)")}
     added_metadata_columns = False
     if "size_bytes" not in existing_columns:
@@ -1756,6 +1811,100 @@ def admin_ajustes():
     )
 
 
+# ── Registro de peticiones y bloqueos ─────────────────────────────────────────
+
+@app.route("/admin/registro")
+@login_required
+def admin_registro() -> str:
+    """Qué peticiones hace cada dirección, con filtro por IP y paginación."""
+    if not current_user.is_admin:
+        abort(403)
+    repositorio = accesos.RepositorioPeticiones(get_db())
+    redesBloqueadas = accesos.RepositorioBloqueos(get_db()).redes()
+    ip = accesos.normalizarIp(request.args.get("ip", ""))
+    total = repositorio.contar(ip)
+    paginas = max(1, math.ceil(total / accesos.PETICIONES_POR_PAGINA))
+    pagina = min(max(1, request.args.get("pagina", 1, type=int)), paginas)
+    ipPropia = accesos.normalizarIp(ip_cliente())
+    direcciones = [
+        {
+            **dict(fila),
+            "esPropia": fila["ip"] == ipPropia,
+            "bloqueada": accesos.estaBloqueada(fila["ip"], redesBloqueadas),
+        }
+        for fila in repositorio.resumenPorIp()
+    ]
+    return render_template(
+        "registro.html",
+        direcciones=direcciones,
+        peticiones=repositorio.listar(ip, pagina),
+        ip=ip,
+        total=total,
+        pagina=pagina,
+        paginas=paginas,
+        dias_historial=accesos.DIAS_HISTORIAL,
+    )
+
+
+def _accionBloqueo(accion: str, red: str, motivo: str) -> str:
+    """Ejecuta una acción del formulario de bloqueos.
+
+    Args:
+        accion: "bloquear" o "desbloquear".
+        red: IP o red tal como llega del formulario.
+        motivo: Nota del administrador; solo se usa al bloquear.
+
+    Returns:
+        El mensaje de éxito.
+
+    Raises:
+        accesos.ErrorBloqueo: si la acción se rechaza, con su explicación.
+    """
+    repositorio = accesos.RepositorioBloqueos(get_db())
+    if accion == "bloquear":
+        validada = accesos.validarRed(red, ip_cliente())
+        texto = accesos.mostrarRed(str(validada))
+        if not repositorio.bloquear(validada, motivo, ahora()):
+            raise accesos.ErrorBloqueo(f"{texto} ya estaba bloqueada.")
+        log.warning("%s ha bloqueado %s", current_user.username, texto)
+        return f"{texto} bloqueada."
+    if accion == "desbloquear":
+        if not repositorio.desbloquear(red):
+            raise accesos.ErrorBloqueo("Esa dirección ya no estaba bloqueada.")
+        log.warning("%s ha desbloqueado %s", current_user.username, red)
+        return f"{red} desbloqueada."
+    raise accesos.ErrorBloqueo("Acción no reconocida.")
+
+
+@app.route("/admin/bloqueos", methods=["GET", "POST"])
+@login_required
+def admin_bloqueos() -> str | Response:
+    """Direcciones bloqueadas, y el formulario para añadir o quitar."""
+    if not current_user.is_admin:
+        abort(403)
+    red = request.values.get("red", "").strip()
+    motivo = request.form.get("motivo", "")
+    if request.method == "POST":
+        try:
+            flash(_accionBloqueo(request.form.get("accion", ""), red, motivo), "success")
+            return redirect(url_for("admin_bloqueos"))
+        except accesos.ErrorBloqueo as error:
+            # Sin redirección: así el formulario conserva lo que se escribió.
+            flash(str(error), "error")
+    bloqueos = [
+        {"red": accesos.mostrarRed(fila["network"]), "motivo": fila["reason"],
+         "desde": fila["blocked_at"]}
+        for fila in accesos.RepositorioBloqueos(get_db()).listar()
+    ]
+    return render_template(
+        "bloqueos.html",
+        bloqueos=bloqueos,
+        red=red,
+        motivo=motivo,
+        longitud_motivo=accesos.LONGITUD_MAXIMA_MOTIVO,
+    )
+
+
 # ── Panel de HTTPS ────────────────────────────────────────────────────────────
 # Solo para la cuenta de administración (la que se crea en /setup: los
 # usuarios que se dan de alta después nunca son administradores). Toda la
@@ -1783,7 +1932,7 @@ def _accion_https(accion, host):
         ValueError: acción desconocida.
     """
     if accion == "emitir":
-        nombres = TLS.emitirCertificado(" ".join(request.form.getlist("nombres")), host)
+        nombres = TLS.emitirCertificado(TLS.nombresSugeridos(host), host)
         if TLS.httpsActivo():
             return ("Certificado reemitido para " + ", ".join(nombres) +
                     " con la misma CA: no hay que reinstalar nada en los aparatos.")

@@ -1,0 +1,95 @@
+{% extends "panel.html" %}
+{% block title %}Registro{% endblock %}
+{% macro fecha(iso) -%}
+  <time datetime="{{ iso }}" data-hora-local>{{ iso[:19].replace('T', ' ') }} UTC</time>
+{%- endmacro %}
+{% block panel_content %}
+  <h1 class="panel-title">Registro de peticiones</h1>
+
+  <section class="card">
+    <div class="card-head">
+      <div class="card-title">
+        <div>
+          <h2>Direcciones</h2>
+          <p class="card-desc">
+            Desde dónde se ha entrado en los últimos {{ dias_historial }} días.
+            Pulsa una dirección para ver solo sus peticiones.
+          </p>
+        </div>
+      </div>
+    </div>
+    <div class="table-wrap table-plain">
+      <table class="file-table registro-tabla">
+        <thead>
+          <tr><th>Dirección</th><th>Peticiones</th><th>Errores</th><th>Última</th><th></th></tr>
+        </thead>
+        <tbody>
+          {% for d in direcciones %}
+            <tr>
+              <td class="col-name">
+                <a href="{{ url_for('admin_registro', ip=d.ip) }}">{{ d.ip }}</a>
+                {% if d.esPropia %}<span class="badge badge-public">Tú</span>{% endif %}
+                {% if d.bloqueada %}<span class="badge badge-diag-error">Bloqueada</span>{% endif %}
+              </td>
+              <td>{{ d.total }}</td>
+              <td>{{ d.errores }}</td>
+              <td>{{ fecha(d.ultima) }}</td>
+              <td class="actions">
+                {% if not d.esPropia and not d.bloqueada %}
+                  <a class="btn btn-small" href="{{ url_for('admin_bloqueos', red=d.ip) }}">Bloquear…</a>
+                {% endif %}
+              </td>
+            </tr>
+          {% else %}
+            <tr><td colspan="5">Todavía no hay peticiones registradas.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="card">
+    <div class="card-head">
+      <div class="card-title">
+        <div>
+          <h2>Peticiones{% if ip %} de {{ ip }}{% endif %}</h2>
+          <p class="card-desc">{{ total }} en total, las más recientes primero.</p>
+        </div>
+      </div>
+      <form method="get" class="registro-filtro">
+        <input type="text" name="ip" value="{{ ip }}" placeholder="Filtrar por IP"
+               aria-label="Filtrar por IP" autocomplete="off" spellcheck="false">
+        <button type="submit" class="btn btn-small">Filtrar</button>
+        {% if ip %}<a class="btn btn-small" href="{{ url_for('admin_registro') }}">Ver todas</a>{% endif %}
+      </form>
+    </div>
+    <div class="table-wrap table-plain">
+      <table class="file-table registro-tabla">
+        <thead>
+          <tr><th>Fecha</th><th>Dirección</th><th>Usuario</th><th>Petición</th><th>Código</th><th>Tiempo</th></tr>
+        </thead>
+        <tbody>
+          {% for p in peticiones %}
+            <tr>
+              <td>{{ fecha(p.requested_at) }}</td>
+              <td>{{ p.ip }}</td>
+              <td>{{ p.username or 'sin sesión' }}</td>
+              <td class="registro-ruta"><strong>{{ p.method }}</strong> {{ p.path }}</td>
+              <td><span class="badge badge-diag-{{ 'error' if p.status >= 400 else 'ok' }}">{{ p.status }}</span></td>
+              <td>{{ p.took_ms }} ms</td>
+            </tr>
+          {% else %}
+            <tr><td colspan="6">No hay peticiones{% if ip %} de esa dirección{% endif %}.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% if paginas > 1 %}
+      <nav class="registro-paginas" aria-label="Páginas del registro">
+        {% if pagina > 1 %}<a class="btn btn-small" href="{{ url_for('admin_registro', ip=ip or none, pagina=pagina - 1) }}">Más recientes</a>{% endif %}
+        <span>Página {{ pagina }} de {{ paginas }}</span>
+        {% if pagina < paginas %}<a class="btn btn-small" href="{{ url_for('admin_registro', ip=ip or none, pagina=pagina + 1) }}">Más antiguas</a>{% endif %}
+      </nav>
+    {% endif %}
+  </section>
+{% endblock %}

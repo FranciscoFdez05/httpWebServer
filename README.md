@@ -135,6 +135,8 @@ cuenta de administrador. A partir de ahí ya puedes iniciar sesión.
 | Ver los metadatos de un archivo (ExifTool) | Botón **Metadatos** o sección *Metadatos* de **Propiedades** |
 | Limpiar los metadatos de una imagen o PDF | Botón **Quitar metadatos** |
 | Crear usuarios o resetear contraseñas | Engranaje → **Usuarios** (solo admin) |
+| Ver qué peticiones hace cada dirección IP | Engranaje → **Registro** (solo admin) |
+| Bloquear o desbloquear una IP o una red | Engranaje → **Bloqueos** (solo admin) |
 | Certificado HTTPS, puertos y diagnóstico | Engranaje → **Conexión y HTTPS** (solo admin) |
 | Cambiar mi propia contraseña | Engranaje → **Mi cuenta** |
 | Ajustes del servidor | Engranaje → **Sistema** (solo admin) |
@@ -273,6 +275,25 @@ comprobación de arranque y vuelta atrás.
 | `ACTUALIZACION_ESPERA_MINUTOS` | 30 | Cuánto se espera una petición sin recoger o una actualización sin noticias antes de admitir otra. |
 | `ACTUALIZACION_LATIDO_MINUTOS` | 5 | Minutos sin señales para dar el vigilante por ausente. |
 
+### Registro y bloqueos
+
+**Registro** muestra las peticiones de cada dirección IP: fecha, usuario, ruta,
+código y tiempo. Guarda 7 días y un máximo de 50.000 peticiones, sin los
+ficheros estáticos ni las consultas automáticas de la propia web.
+
+**Bloqueos** corta con un 403 una IP (`192.168.1.50`) o una red entera
+(`192.168.1.0/24`). No deja bloquear tu propia dirección ni `localhost`, y
+`/api/health` sigue respondiendo siempre porque lo usan Docker y
+`docker-update.sh`. El bloqueo va por IP: un aparato que cambie de dirección se
+lo salta, así que no sustituye a un firewall.
+
+Si te quedas fuera, quítalo desde el servidor:
+
+```bash
+docker exec httpWebServer python accesos.py listar
+docker exec httpWebServer python accesos.py desbloquear 192.168.1.50
+```
+
 ### 🧰 Comandos útiles
 
 ```bash
@@ -298,10 +319,9 @@ suyo, con su CA, y la aplicación lo reconfigura en caliente por su API de admin
 
 Todo se hace en **Ajustes → Conexión y HTTPS**, por orden:
 
-1. **Emitir el certificado.** Revisa las direcciones que debe cubrir: salen
-   todas en una lista, ya marcadas (la que estás usando y las IPs del
-   servidor). Desmarca las que sobren y añade otras en el campo de abajo
-   (`*.casa.lan` vale para todo un dominio). Emitir **no enciende nada**: el puerto HTTPS (7433)
+1. **Emitir el certificado.** Cubre solo la dirección que estás usando, las
+   IPs del servidor y las que ya tuviera. Para cubrir un nombre (`nas.lan`),
+   entra por él y emite desde ahí. Emitir **no enciende nada**: el puerto HTTPS (7433)
    sirve solo una página de prueba.
 2. **Descargar la CA e instalarla** en cada PC y móvil. La página trae las
    instrucciones de Windows, Android, iPhone, macOS y Linux, y la huella
@@ -325,7 +345,7 @@ Detalles que evitan los tropiezos habituales:
 - **En iPhone hay un segundo paso** que casi todo el mundo se salta: después de
   instalar el perfil, hay que activarlo en *Ajustes → General → Información →
   Ajustes de confianza de certificados* («Caddy Local Authority»).
-- **Si cambia la IP del servidor**, añade la nueva y pulsa *Reemitir*: se firma
+- **Si cambia la IP del servidor**, entra por la nueva y pulsa *Reemitir*: se firma
   con la misma CA, así que **no** hay que reinstalar nada en los aparatos.
 - **Desactivar el HTTPS no borra la CA**: reactivarlo no obliga a repetir la
   instalación en todos lados.

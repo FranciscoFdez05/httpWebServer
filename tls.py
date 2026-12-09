@@ -779,13 +779,18 @@ class ServicioTls:
                 or self.puertoHttpsPedido() != self.config.puertoHttps)
 
     def nombresSugeridos(self, hostActual: str) -> list[str]:
-        """Con qué llega relleno el campo de nombres cuando aún no hay nada guardado.
+        """Direcciones con las que el panel emite el certificado.
 
         La dirección por la que ha llegado el administrador (por definición
-        funciona) y las IPs de la LAN, que son las que se olvidan y las que
-        hacen falta para entrar desde el móvil.
+        funciona), las IPs de la LAN, que son las que se olvidan y las que
+        hacen falta para entrar desde el móvil, y las que ya estaban guardadas,
+        para que reemitir no deje fuera un nombre que ya se usaba.
+
+        Si se pasan de MAX_NOMBRES se recortan por el final: lo guardado es lo
+        único que puede haberse quedado viejo.
         """
-        return normalizarNombres([hostActual, *self.config.lanIps])
+        guardados = self.almacen.leer()["nombres"]
+        return normalizarNombres([hostActual, *self.config.lanIps, *guardados])[:MAX_NOMBRES]
 
     def raizCa(self) -> str:
         """La CA para descargar.

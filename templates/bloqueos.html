@@ -1,0 +1,73 @@
+{% extends "panel.html" %}
+{% block title %}Bloqueos{% endblock %}
+{% block panel_content %}
+  <h1 class="panel-title">Bloqueos</h1>
+
+  <section class="card">
+    <div class="card-head">
+      <div class="card-title">
+        <div>
+          <h2>Bloquear una dirección</h2>
+          <p class="card-desc">
+            Recibirá un error 403 en toda la web, aunque tenga la sesión abierta.
+            El bloqueo va por IP: si el aparato cambia de dirección, deja de afectarle.
+          </p>
+        </div>
+      </div>
+    </div>
+    <div class="card-body">
+      <form method="post" action="{{ url_for('admin_bloqueos') }}" class="form-box form-plain">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <input type="hidden" name="accion" value="bloquear">
+        <label>IP o red
+          <input type="text" name="red" value="{{ red }}" placeholder="192.168.1.50 o 192.168.1.0/24"
+                 required autocomplete="off" spellcheck="false">
+        </label>
+        <label>Motivo (opcional)
+          <input type="text" name="motivo" value="{{ motivo }}" maxlength="{{ longitud_motivo }}">
+        </label>
+        <button type="submit" class="btn btn-danger">Bloquear</button>
+      </form>
+    </div>
+  </section>
+
+  <section class="card">
+    <div class="card-head">
+      <div class="card-title">
+        <div>
+          <h2>Direcciones bloqueadas</h2>
+          <p class="card-desc">
+            Si te quedas fuera, en el servidor:
+            <code>docker exec httpWebServer python accesos.py desbloquear &lt;IP&gt;</code>
+          </p>
+        </div>
+      </div>
+    </div>
+    <div class="table-wrap table-plain">
+      <table class="file-table">
+        <thead>
+          <tr><th>Dirección</th><th>Motivo</th><th>Desde</th><th></th></tr>
+        </thead>
+        <tbody>
+          {% for b in bloqueos %}
+            <tr>
+              <td class="col-name">{{ b.red }}</td>
+              <td>{{ b.motivo }}</td>
+              <td><time datetime="{{ b.desde }}" data-hora-local>{{ b.desde[:19].replace('T', ' ') }} UTC</time></td>
+              <td class="actions">
+                <form method="post" action="{{ url_for('admin_bloqueos') }}">
+                  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                  <input type="hidden" name="accion" value="desbloquear">
+                  <input type="hidden" name="red" value="{{ b.red }}">
+                  <button type="submit" class="btn btn-small">Desbloquear</button>
+                </form>
+              </td>
+            </tr>
+          {% else %}
+            <tr><td colspan="4">No hay ninguna dirección bloqueada.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </section>
+{% endblock %}

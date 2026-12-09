@@ -687,7 +687,7 @@ def test_emitir_y_activar_desde_el_panel(con_caddy):
     base = "http://192.168.1.50:7080"
     cliente = cliente_desde(con_caddy, base)
     cuerpo = cliente.get("/admin/https", base_url=base).data.decode()
-    assert 'value="192.168.1.50"' in cuerpo        # sugerido: por donde se entra
+    assert "Emitir certificado" in cuerpo
 
     cliente.post("/admin/https", data={"accion": "emitir", "nombres": "192.168.1.50"}, base_url=base)
     cuerpo = cliente.get("/admin/https", base_url=base).data.decode()
@@ -699,34 +699,22 @@ def test_emitir_y_activar_desde_el_panel(con_caddy):
     assert con_caddy.app.test_client().get("/api/health").get_json()["https"] is True
 
 
-def test_el_panel_lista_todas_las_direcciones(con_caddy):
-    """Cada dirección sale en su propia casilla marcada, y localhost como fija."""
-    nombres = ["192.168.1.50", "172.18.0.1", "172.19.0.1", "*.casa.lan"]
-    con_caddy.TLS.emitirCertificado(nombres, "192.168.1.50")
-    base = "http://192.168.1.50:7080"
-    cuerpo = cliente_desde(con_caddy, base).get("/admin/https", base_url=base).data.decode()
-    for nombre in nombres:
-        assert f'<input type="checkbox" name="nombres" value="{nombre}" checked>' in cuerpo
-    assert '<input type="checkbox" checked disabled>' in cuerpo
+def test_emitir_cubre_solo_las_direcciones_del_servidor(con_caddy):
+    """Sin lista en el formulario: la dirección en uso, las de la LAN y las guardadas."""
+    con_caddy.TLS.emitirCertificado(["*.casa.lan"], "192.168.1.50")
+    base = "http://nas.lan:7080"
+    cliente = cliente_desde(con_caddy, base)
+    assert 'name="nombres"' not in cliente.get("/admin/https", base_url=base).data.decode()
+    cliente.post("/admin/https", data={"accion": "emitir"}, base_url=base)
+    assert con_caddy.TLS.almacen.leer()["nombres"] == ["nas.lan", "192.168.1.50", "*.casa.lan"]
 
 
-def test_emitir_junta_las_marcadas_y_las_anadidas(con_caddy):
-    base = "http://192.168.1.50:7080"
-    cliente_desde(con_caddy, base).post(
-        "/admin/https", base_url=base,
-        data={"accion": "emitir", "nombres": ["192.168.1.50", "172.18.0.1", "nas.lan *.casa.lan"]},
-    )
-    assert con_caddy.TLS.almacen.leer()["nombres"] == [
-        "192.168.1.50", "172.18.0.1", "nas.lan", "*.casa.lan",
-    ]
-
-
-def test_emitir_sin_ninguna_direccion_se_rechaza(con_caddy):
-    base = "http://192.168.1.50:7080"
-    cliente_desde(con_caddy, base).post(
-        "/admin/https", base_url=base, data={"accion": "emitir", "nombres": ""},
-    )
-    assert con_caddy.TLS.almacen.leer()["nombres"] == []
+def test_los_nombres_automaticos_no_pasan_del_maximo(tmp_path, ca):
+    s = servicio(tmp_path, CaddyFalso(ca[0]), lanIps=("192.168.1.50",))
+    s.almacen.guardar(nombres=[f"viejo{n}.lan" for n in range(tls.MAX_NOMBRES)])
+    nombres = s.nombresSugeridos("nas.lan")
+    assert len(nombres) == tls.MAX_NOMBRES
+    assert nombres[:2] == ["nas.lan", "192.168.1.50"]
 
 
 def test_activar_desde_una_direccion_no_cubierta_se_explica(con_caddy):

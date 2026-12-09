@@ -1236,6 +1236,13 @@
     const exifFiltro = document.getElementById('exif-filtro');
     if (exifFiltro) exifFiltro.addEventListener('input', filtrarExif);
 
+    // El servidor guarda las fechas en UTC y no sabe en qué huso está quien
+    // mira: se pasan aquí a la hora del navegador.
+    document.querySelectorAll('time[data-hora-local]').forEach(function (marca) {
+      const fecha = new Date(marca.dateTime);
+      if (!isNaN(fecha)) marca.textContent = fecha.toLocaleString();
+    });
+
     // Confirmaciones de formulario (borrar, resetear contraseña…).
     document.querySelectorAll('form[data-confirm]').forEach(function (form) {
       form.addEventListener('submit', function (e) {

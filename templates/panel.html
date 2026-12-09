@@ -41,6 +41,20 @@
             </svg>
             Usuarios
           </a>
+          <a href="{{ url_for('admin_registro') }}" class="{{ 'active' if activo == 'admin_registro' }}">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor"
+                 stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/>
+            </svg>
+            Registro
+          </a>
+          <a href="{{ url_for('admin_bloqueos') }}" class="{{ 'active' if activo == 'admin_bloqueos' }}">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor"
+                 stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="12" cy="12" r="10"/><path d="m4.9 4.9 14.2 14.2"/>
+            </svg>
+            Bloqueos
+          </a>
           <hr>
         {% endif %}
         <a href="{{ url_for('change_password') }}" class="{{ 'active' if activo == 'change_password' }}">

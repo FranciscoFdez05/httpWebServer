@@ -38,7 +38,7 @@ def _origenHttps(host: str, puerto: int) -> str:
 
 
 def _emitir(servicio: tls.ServicioTls, host: str) -> str:
-    nombres = servicio.emitirCertificado(" ".join(request.form.getlist("nombres")), host)
+    nombres = servicio.emitirCertificado(servicio.nombresSugeridos(host), host)
     if servicio.httpsActivo():
         return ("Certificado reemitido para " + ", ".join(nombres) +
                 " con la misma CA: no hay que reinstalar nada en los aparatos.")
