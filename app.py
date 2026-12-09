@@ -1783,7 +1783,7 @@ def _accion_https(accion, host):
         ValueError: acción desconocida.
     """
     if accion == "emitir":
-        nombres = TLS.emitirCertificado(request.form.get("nombres", ""), host)
+        nombres = TLS.emitirCertificado(" ".join(request.form.getlist("nombres")), host)
         if TLS.httpsActivo():
             return ("Certificado reemitido para " + ", ".join(nombres) +
                     " con la misma CA: no hay que reinstalar nada en los aparatos.")

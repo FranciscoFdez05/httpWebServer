@@ -298,9 +298,10 @@ suyo, con su CA, y la aplicación lo reconfigura en caliente por su API de admin
 
 Todo se hace en **Ajustes → Conexión y HTTPS**, por orden:
 
-1. **Emitir el certificado.** Revisa las direcciones que debe cubrir (viene
-   rellenado con la que estás usando y las IPs del servidor; `*.casa.lan` vale
-   para todo un dominio). Emitir **no enciende nada**: el puerto HTTPS (7433)
+1. **Emitir el certificado.** Revisa las direcciones que debe cubrir: salen
+   todas en una lista, ya marcadas (la que estás usando y las IPs del
+   servidor). Desmarca las que sobren y añade otras en el campo de abajo
+   (`*.casa.lan` vale para todo un dominio). Emitir **no enciende nada**: el puerto HTTPS (7433)
    sirve solo una página de prueba.
 2. **Descargar la CA e instalarla** en cada PC y móvil. La página trae las
    instrucciones de Windows, Android, iPhone, macOS y Linux, y la huella

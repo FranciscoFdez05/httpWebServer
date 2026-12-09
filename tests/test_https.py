@@ -699,6 +699,36 @@ def test_emitir_y_activar_desde_el_panel(con_caddy):
     assert con_caddy.app.test_client().get("/api/health").get_json()["https"] is True
 
 
+def test_el_panel_lista_todas_las_direcciones(con_caddy):
+    """Cada dirección sale en su propia casilla marcada, y localhost como fija."""
+    nombres = ["192.168.1.50", "172.18.0.1", "172.19.0.1", "*.casa.lan"]
+    con_caddy.TLS.emitirCertificado(nombres, "192.168.1.50")
+    base = "http://192.168.1.50:7080"
+    cuerpo = cliente_desde(con_caddy, base).get("/admin/https", base_url=base).data.decode()
+    for nombre in nombres:
+        assert f'<input type="checkbox" name="nombres" value="{nombre}" checked>' in cuerpo
+    assert '<input type="checkbox" checked disabled>' in cuerpo
+
+
+def test_emitir_junta_las_marcadas_y_las_anadidas(con_caddy):
+    base = "http://192.168.1.50:7080"
+    cliente_desde(con_caddy, base).post(
+        "/admin/https", base_url=base,
+        data={"accion": "emitir", "nombres": ["192.168.1.50", "172.18.0.1", "nas.lan *.casa.lan"]},
+    )
+    assert con_caddy.TLS.almacen.leer()["nombres"] == [
+        "192.168.1.50", "172.18.0.1", "nas.lan", "*.casa.lan",
+    ]
+
+
+def test_emitir_sin_ninguna_direccion_se_rechaza(con_caddy):
+    base = "http://192.168.1.50:7080"
+    cliente_desde(con_caddy, base).post(
+        "/admin/https", base_url=base, data={"accion": "emitir", "nombres": ""},
+    )
+    assert con_caddy.TLS.almacen.leer()["nombres"] == []
+
+
 def test_activar_desde_una_direccion_no_cubierta_se_explica(con_caddy):
     con_caddy.TLS.emitirCertificado(["192.168.1.50"], "192.168.1.50")
     base = "http://192.168.1.99:7080"
