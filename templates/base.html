@@ -3,12 +3,13 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>{% block title %}Mi Servidor de Archivos{% endblock %}</title>
+  <title>{% block title %}httpWebServer{% endblock %}</title>
   {% if current_user.is_authenticated %}
   <!-- La prueba de subida es un POST hecho desde app.js: lleva el token en una
        cabecera porque no sale de ningún formulario. -->
   <meta name="csrf-token" content="{{ csrf_token() }}">
   {% endif %}
+  <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='favicon.svg') }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
   <!-- defer: se descarga en paralelo y se ejecuta con el DOM ya montado, que es
        lo que necesitan los enganches de app.js. -->
@@ -24,7 +25,7 @@
             <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>
           </svg>
         </span>
-        Servidor de Archivos
+        httpWebServer
       </a>
       {% if current_user.is_authenticated and current_user.is_admin %}
         <div class="version-menu">

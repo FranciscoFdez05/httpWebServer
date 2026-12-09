@@ -39,6 +39,16 @@ def test_las_paginas_cargan_el_javascript_externo(modulo, cliente):
     assert cliente.get("/static/app.js").status_code == 200
 
 
+def test_las_paginas_enlazan_el_favicon(cliente):
+    """El tipo importa: si el SVG no sale como image/svg+xml, con nosniff el
+    navegador lo descarta y la pestaña vuelve al icono genérico."""
+    cuerpo = cliente.get("/login").data.decode()
+    assert "/static/favicon.svg" in cuerpo
+    respuesta = cliente.get("/static/favicon.svg")
+    assert respuesta.status_code == 200
+    assert respuesta.mimetype == "image/svg+xml"
+
+
 def test_los_botones_llevan_los_datos_que_espera_app_js(modulo):
     """app.js lee los datos de atributos data-*; antes iban como argumentos de
     un onclick. Si la plantilla y el script dejan de coincidir, el botón deja

@@ -449,7 +449,7 @@ PAGINA_PRUEBA = (
     "padding:0 1.5em;line-height:1.6;color:#1a1a1a;background:#fff'>"
     "<h1 style='font-size:1.35em'>El certificado funciona en este aparato</h1>"
     "<p>Est&aacute;s viendo esta p&aacute;gina cifrada y sin ning&uacute;n aviso del "
-    "navegador, as&iacute; que la autoridad del Servidor de Archivos est&aacute; "
+    "navegador, as&iacute; que la autoridad de httpWebServer est&aacute; "
     "instalada y es de confianza aqu&iacute;.</p>"
     "<p>Cierra esta pesta&ntilde;a y activa el HTTPS con tranquilidad: es el mismo "
     "certificado.</p></body></html>"
