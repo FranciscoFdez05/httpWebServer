@@ -103,20 +103,20 @@
     {# ── 1. Emitir ────────────────────────────────────────────────────── #}
     <section class="page-centered">
       <h2>1. {{ 'Reemitir' if estado.activado else 'Emitir' }} el certificado</h2>
-      <form method="post" class="form-box form-box-wide">
+      <p class="hint">
+        El certificado cubre solo las direcciones de este servidor, incluida
+        la que estás usando ahora: no hay que escribir nada.
+        {% if estado.activado %}
+          Con el HTTPS activo se reemite al momento con la misma CA: úsalo si
+          cambia la IP del servidor.
+        {% else %}
+          Emitir no enciende nada: el puerto {{ estado.puertoHttps }} sirve solo
+          una página de prueba hasta que actives el HTTPS.
+        {% endif %}
+      </p>
+      <form method="post">
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
         <input type="hidden" name="accion" value="emitir">
-        <p class="hint">
-          El certificado cubre solo las direcciones de este servidor, incluida
-          la que estás usando ahora: no hay que escribir nada.
-          {% if estado.activado %}
-            Con el HTTPS activo se reemite al momento con la misma CA: úsalo si
-            cambia la IP del servidor.
-          {% else %}
-            Emitir no enciende nada: el puerto {{ estado.puertoHttps }} sirve solo
-            una página de prueba hasta que actives el HTTPS.
-          {% endif %}
-        </p>
         <button type="submit" class="btn">{{ 'Reemitir certificado' if estado.activado else 'Emitir certificado' }}</button>
       </form>
     </section>
