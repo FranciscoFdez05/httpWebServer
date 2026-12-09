@@ -1,0 +1,59 @@
+{% extends "base.html" %}
+{#- Marco común de las pantallas de configuración: barra lateral con las
+    secciones a la izquierda y el contenido a la derecha. Cada página que lo
+    extiende rellena panel_content; la sección activa sale del endpoint, así
+    que ninguna plantilla tiene que decir cuál es la suya. -#}
+{% block container_class %}container-wide{% endblock %}
+{% block content %}
+  {% set activo = request.endpoint %}
+  <div class="panel">
+    <aside class="panel-side">
+      <div class="panel-side-head">
+        <span>Ajustes</span>
+        <a class="icon-btn icon-btn-small" href="{{ url_for('index') }}" title="Cerrar" aria-label="Cerrar ajustes">
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor"
+               stroke-width="2" stroke-linecap="round" aria-hidden="true">
+            <path d="M18 6 6 18M6 6l12 12"/>
+          </svg>
+        </a>
+      </div>
+      <nav class="panel-nav">
+        {% if current_user.is_admin %}
+          <a href="{{ url_for('admin_ajustes') }}" class="{{ 'active' if activo == 'admin_ajustes' }}">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor"
+                 stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/>
+            </svg>
+            Sistema
+          </a>
+          <a href="{{ url_for('admin_https') }}" class="{{ 'active' if activo == 'admin_https' }}">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor"
+                 stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="12" cy="12" r="10"/><path d="M2 12h20M12 2a15 15 0 0 1 0 20M12 2a15 15 0 0 0 0 20"/>
+            </svg>
+            Conexión y HTTPS
+          </a>
+          <a href="{{ url_for('admin') }}" class="{{ 'active' if activo == 'admin' }}">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor"
+                 stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/>
+              <path d="M23 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/>
+            </svg>
+            Usuarios
+          </a>
+          <hr>
+        {% endif %}
+        <a href="{{ url_for('change_password') }}" class="{{ 'active' if activo == 'change_password' }}">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor"
+               stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
+          </svg>
+          Mi cuenta
+        </a>
+      </nav>
+    </aside>
+    <div class="panel-main">
+      {% block panel_content %}{% endblock %}
+    </div>
+  </div>
+{% endblock %}

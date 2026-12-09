@@ -1,18 +1,20 @@
-{% extends "base.html" %}
+{% extends "panel.html" %}
 {% block title %}Administración{% endblock %}
-{% block container_class %}container-wide{% endblock %}
-{% block content %}
-  <div class="page-centered">
-    <h1>Administración</h1>
-    <p>
-      <a class="btn btn-small" href="{{ url_for('admin_ajustes') }}">⚙️ Ajustes</a>
-      <a class="btn btn-small" href="{{ url_for('admin_https') }}">🔒 HTTPS y certificados</a>
-    </p>
-  </div>
+{% block panel_content %}
+  <h1 class="panel-title">Usuarios</h1>
 
-  <section class="page-centered">
-    <h2>Crear nuevo usuario</h2>
-    <form method="post" class="form-box">
+  <section class="card">
+    <div class="card-head">
+      <div class="card-title">
+        <span class="card-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="8.5" cy="7" r="4"/><path d="M20 8v6M23 11h-6"/></svg></span>
+        <div>
+          <h2>Crear nuevo usuario</h2>
+          <p class="card-desc">Mínimo {{ min_password_length }} caracteres. El usuario deberá cambiarla en su primer inicio de sesión.</p>
+        </div>
+      </div>
+    </div>
+    <div class="card-body">
+    <form method="post" class="form-box form-plain">
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
       <input type="hidden" name="action" value="create_user">
       <label>Usuario
@@ -23,12 +25,20 @@
       </label>
       <button type="submit" class="btn">Crear usuario</button>
     </form>
-    <p class="hint">Mínimo {{ min_password_length }} caracteres. El usuario deberá cambiarla en su primer inicio de sesión.</p>
+    </div>
   </section>
 
-  <section>
-    <h2>Usuarios existentes</h2>
-    <div class="table-wrap">
+  <section class="card">
+    <div class="card-head">
+      <div class="card-title">
+        <span class="card-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/></svg></span>
+        <div>
+          <h2>Usuarios existentes</h2>
+          <p class="card-desc">Resetear la contraseña obliga al usuario a cambiarla al entrar.</p>
+        </div>
+      </div>
+    </div>
+    <div class="table-wrap table-plain">
       <table class="file-table">
         <thead>
           <tr>

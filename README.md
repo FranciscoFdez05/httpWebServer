@@ -30,15 +30,20 @@ con un solo comando gracias a Docker.
   explícita, para que no se pueda ejecutar HTML o SVG malicioso.
 - 🧹 **Borrado de metadatos** de imágenes y PDFs con un clic, útil antes de
   compartir algo públicamente.
+- **Visor de metadatos** con ExifTool para cualquier tipo de archivo (EXIF,
+  GPS, XMP, QuickTime, PDF...), agrupados y con filtro. Lo puede usar quien
+  pueda descargar el archivo.
 - 🛡️ **Seguridad**: protección CSRF en todos los formularios, contraseñas
   hasheadas con política mínima, bloqueo por intentos fallidos de login,
-  cabeceras de seguridad (CSP sin `unsafe-inline`, HSTS con TLS) y nombres de
-  archivo saneados en disco.
-- 🔒 **HTTPS en la red local con un clic**: desactivado por defecto. Al activarlo
-  desde *Administración → HTTPS* se crea una autoridad certificadora propia, se
-  firma el certificado del servidor y se te da el certificado para descargar e
-  instalar en el PC y en el móvil, con las instrucciones de cada sistema. A
-  partir de ahí el candado sale verde de verdad, sin avisos que ignorar.
+  cabeceras de seguridad (CSP sin `unsafe-inline`, HSTS con un proxy TLS para
+  todo) y nombres de archivo saneados en disco.
+- 🔒 **HTTPS en la red local, gestionado desde la web**: el proyecto trae su
+  propio Caddy, con su propia autoridad certificadora. Desde *Ajustes →
+  HTTPS* se emite el certificado, se descarga la CA con las instrucciones de cada
+  sistema, se comprueba cada aparato y se activa, **sin reiniciar nada**. Caddy
+  renueva el certificado solo. El HTTP sigue siempre disponible en su puerto
+  como acceso de rescate, y un diagnóstico paso a paso dice qué falla si algo
+  falla.
 - 🔄 **Actualización con vuelta atrás**: `./docker-update.sh` actualiza, espera a
   que la versión nueva responda y vuelve sola a la anterior si no arranca.
 - 📜 **Logs por consola**: cada petición queda registrada con IP, método, ruta,
@@ -71,21 +76,25 @@ El script se encarga de todo:
 
 1. 🔑 Crea el `.env` a partir de `.env.example` con una `SECRET_KEY` aleatoria,
    si todavía no existe en esta máquina.
-2. 🔌 Lee el puerto de `config.ini` (`[server] port`) y lo exporta como `PORT`,
-   para que el mapeo de puertos del contenedor use siempre ese mismo valor.
-3. 🏗️ Construye la imagen y levanta el contenedor en segundo plano.
+2. 🏗️ Construye la imagen de la aplicación.
+3. 🔌 Resuelve los puertos HTTP y HTTPS (`.env`, luego lo elegido en
+   *Ajustes → Conexión y HTTPS*, luego `config.ini`: 7080 y 7433) y los exporta,
+   para que lo que publica Docker y lo que usa la app coincidan siempre.
+4. 🚀 Levanta los dos contenedores, la aplicación y su Caddy, en segundo plano.
+   La aplicación no publica ningún puerto: solo se llega a ella a través de
+   Caddy.
 
 ### 🔧 A mano (sin el script)
 
 ```bash
 cp .env.example .env                                     # 1. secretos
 python3 -c "import secrets; print(secrets.token_hex(32))" # pega el valor en SECRET_KEY
-export PORT=8000                                          # 2. el puerto de config.ini
-docker compose up -d --build                              # 3. arrancar
+docker volume create httpWebServer                       # 2. el volumen de datos
+docker compose up -d --build                             # 3. arrancar (7080 y 7433)
 ```
 
-Si te saltas el `export PORT`, el mapeo usa `8000` por defecto, así que solo
-falla si tu `config.ini` tiene un puerto distinto.
+Sin el script no se aplican los puertos elegidos en el panel: Compose usa los
+de `.env` o, si no hay, 7080 y 7433.
 
 ### 🐍 Sin Docker
 
@@ -98,17 +107,19 @@ Arranca con **waitress** (multihilo, para que las subidas grandes por LAN no se
 atasquen) y muestra por consola la URL local y la de la red:
 
 ```
-[INFO] httpWebServer: Servidor escuchando en http://0.0.0.0:8000
-[INFO] httpWebServer:   local: http://127.0.0.1:8000
-[INFO] httpWebServer:   LAN:   http://192.168.1.152:8000
+[INFO] httpWebServer: Servidor escuchando en http://0.0.0.0:7080
+[INFO] httpWebServer:   local: http://127.0.0.1:7080
+[INFO] httpWebServer:   LAN:   http://192.168.1.152:7080
 ```
+
+Sin Docker no hay Caddy, así que el panel de HTTPS queda en modo informativo.
 
 ## 📋 Guía de uso 🕹️
 ---
 
 ### 🏁 Primer arranque
 
-Entra a `http://<ip-del-servidor>:<puerto>` (por defecto el puerto `8000`). Como
+Entra a `http://<ip-del-servidor>:<puerto>` (por defecto el puerto `7080`). Como
 todavía no hay ningún usuario, la app te redirige a `/setup` para que crees la
 cuenta de administrador. A partir de ahí ya puedes iniciar sesión.
 
@@ -117,22 +128,42 @@ cuenta de administrador. A partir de ahí ya puedes iniciar sesión.
 | Quiero... | Dónde |
 | --- | --- |
 | Ver los archivos a los que tengo acceso | `/` (portada) |
-| Subir archivos y elegir su visibilidad | **Subir archivo** |
+| Ver los archivos en lista o en bloques | Botones de vista junto a **Subir archivo** (se recuerda en el navegador) |
+| Subir archivos y elegir su visibilidad | Botón **Subir archivo** de la portada |
 | Cambiar quién puede ver un archivo ya subido | Botón **Permisos** de su fila |
 | Ver un archivo sin descargarlo | Botón **Vista previa** |
+| Ver los metadatos de un archivo (ExifTool) | Botón **Metadatos** o sección *Metadatos* de **Propiedades** |
 | Limpiar los metadatos de una imagen o PDF | Botón **Quitar metadatos** |
-| Crear usuarios o resetear contraseñas | **Administración** (solo admin) |
-| Cambiar mi propia contraseña | **Cambiar contraseña** |
+| Crear usuarios o resetear contraseñas | Engranaje → **Usuarios** (solo admin) |
+| Certificado HTTPS, puertos y diagnóstico | Engranaje → **Conexión y HTTPS** (solo admin) |
+| Cambiar mi propia contraseña | Engranaje → **Mi cuenta** |
+| Ajustes del servidor | Engranaje → **Sistema** (solo admin) |
+| Medir la velocidad entre mi aparato y el servidor | Botón **Medir velocidad** del pie |
 
 Quien no ha iniciado sesión solo ve los archivos marcados como públicos.
+
+La cabecera muestra tu IP tal como la ve el servidor y la hora local. El pie
+lleva una barra de conexión: latencia (se mide sola cada minuto), velocidad de
+descarga y de subida (solo al pulsar **Medir velocidad**, para no gastar datos
+móviles a quien entre desde fuera; se recuerda durante la sesión del
+navegador), tiempo en marcha del servidor, disco libre y si la conexión va por
+HTTP o HTTPS. Sin sesión solo se ven la latencia y el tipo de conexión. 
+**Medir velocidad** abre una ventana tipo medidor: 20 pings (latencia y
+jitter), luego 10 s de descarga y 10 s de subida contra el servidor, con la
+velocidad en vivo en un indicador. Los 2 primeros segundos de cada fase no
+cuentan para el resultado. Mide la red entre tu aparato y el servidor, no tu
+conexión a internet. Cada petición de la prueba mueve como mucho 64 MB y nada se
+escribe en disco; la subida se ajusta al límite de subida configurado. Cerrar la
+ventana corta la prueba.
 
 ### ⚙️ Configuración
 
 Lo habitual es no tocar ningún fichero: entra como administrador y ve a
 **Ajustes** en la barra superior. Ahí se cambian los límites de subida, la
-política de contraseñas y el bloqueo por intentos fallidos, y se activa o
-desactiva el **HTTPS**. Los cambios se aplican al momento, sin reiniciar (la
-excepción es el HTTPS, que se activa al arrancar).
+política de contraseñas y el bloqueo por intentos fallidos. El **HTTPS** y los
+puertos tienen su propio panel en *Ajustes → Conexión y HTTPS*. Todo se aplica al
+momento, sin reiniciar; solo un cambio de puertos necesita `./docker-up.sh`,
+porque Docker abre los puertos al crear los contenedores.
 
 Lo que guardas ahí vive en el volumen de datos, porque es el único sitio donde
 el contenedor puede escribir: `config.ini` se monta en solo lectura y `.env` ni
@@ -162,22 +193,27 @@ Los ajustes principales:
 
 | Ajuste | Variable | Por defecto | Para qué |
 | --- | --- | --- | --- |
-| Puerto | `PORT` | `8000` | Puerto publicado y de escucha |
+| Puerto HTTP | `PORT` | `7080` | Siempre en claro (también se elige en el panel) |
+| Puerto HTTPS | `HTTPS_PORT` | `7433` | El del Caddy propio (también se elige en el panel) |
 | Clave de sesión | `SECRET_KEY` | (se genera) | Firma cookies y tokens CSRF |
-| Proxy con TLS delante | `BEHIND_PROXY` | `false` | Cookies `Secure` + IP real del cliente |
+| Proxy ajeno con TLS para todo | `BEHIND_PROXY` | `false` | Cookies `Secure` siempre + HSTS + IP real. **No** para el Caddy propio |
 | Límite por subida | `MAX_UPLOAD_MB` | `0` (sin límite) | Frenar subidas enormes |
 | Sin límite en la LAN | `LAN_SIN_LIMITE` | `true` | El límite por subida solo se aplica desde fuera |
 | Cuota por usuario | `USER_QUOTA_MB` | `0` (sin cuota) | Repartir el disco |
 | Reserva de disco | `MIN_FREE_DISK_MB` | `1024` | Que el volumen no se llene del todo |
 | Longitud mínima de contraseña | `MIN_PASSWORD_LENGTH` | `12` | Política de contraseñas |
 | *(los cinco anteriores se cambian mejor desde **Ajustes**)* | | | |
-| Forzar HTTP | `HTTPS_ENABLED` | (sin fijar) | `false` recupera el arranque si un certificado falla |
+| Forzar HTTP | `HTTPS_ENABLED` | (sin fijar) | `false` deja a Caddy solo en claro aunque el HTTPS esté activo |
 | Intentos antes de bloquear | `LOGIN_MAX_ATTEMPTS` | `10` | Frenar la fuerza bruta |
+| Ruta de exiftool | `EXIFTOOL_PATH` | `exiftool` | Botón **Metadatos** y **Propiedades**. La imagen Docker ya lo trae; sin él el botón no aparece y Propiedades lo avisa |
 
 **Datos** → volumen Docker `httpWebServer`, montado en `/data` dentro del contenedor
 (`/data/uploads` para los archivos, `/data/app.db` para la base de datos y
-`/data/backups` para las copias previas a cada actualización). Sobrevive a
-`docker compose down` y a reconstruir la imagen.
+`/data/backups` para las copias previas a cada actualización, `/data/tls` para
+el estado del HTTPS). Sobrevive a `docker compose down` y a reconstruir la
+imagen. La **CA del HTTPS** vive en el volumen `httpWebServer-caddy-data`, del
+contenedor de Caddy: no uses `docker compose down -v`, que lo borraría y te
+obligaría a reinstalar la CA en todos los aparatos.
 
 ### 🔄 Actualizar una instalación en marcha
 
@@ -190,11 +226,13 @@ No es `git pull && ./docker-up.sh`. El script, por orden:
 1. Se para si has editado `config.ini` en el servidor (el pull chocaría) y te
    explica que eso va en `.env`.
 2. Etiqueta la imagen que está corriendo, para tener a dónde volver.
-3. Copia la base de datos con la API `backup` de SQLite, antes de tocar nada.
+3. Copia la base de datos con la API `backup` de SQLite, antes de tocar nada,
+   y la CA de Caddy a `backups/caddy-pki`.
 4. Hace el `git pull`, construye la imagen nueva etiquetada con su versión y
    la levanta.
-5. **Espera a que `/api/health` responda.** Si no lo hace en 90 s, enseña el log
-   y vuelve solo a la imagen anterior.
+5. **Espera a que `/api/health` responda a través de Caddy**, por el puerto
+   HTTP. Si no lo hace en 90 s, enseña el log y vuelve solo a la imagen
+   anterior.
 
 Lo que el script *no* deshace es una migración del esquema: para eso está la
 copia del paso 3, cuya ruta se imprime.
@@ -204,9 +242,10 @@ Para reconstruir sin traer cambios: `./docker-update.sh --sin-pull`.
 ### 🧰 Comandos útiles
 
 ```bash
-docker compose ps                     # estado del contenedor (y si está healthy)
-docker logs -f httpWebServer          # logs en vivo
-curl -k https://localhost:8000/api/health  # ¿responde? (-k si el HTTPS es propio)
+docker compose ps                     # estado de la app y de Caddy (y si están healthy)
+docker logs -f httpWebServer          # logs de la aplicación en vivo
+docker logs -f httpWebServer-caddy    # logs del proxy
+curl http://localhost:7080/api/health # ¿responde? (el HTTP está siempre en claro)
 docker compose down                   # parar (sin borrar datos)
 ./docker-up.sh                        # instalación nueva: construir y levantar
 ./docker-update.sh                    # instalación existente: actualizar
@@ -218,34 +257,64 @@ python -m pytest -q                   # tests (pip install -r requirements-dev.t
 
 Por defecto va por HTTP sin cifrar. Para cifrarlo **sin salir de la LAN** no
 sirve Let's Encrypt: no emite certificados para direcciones como
-`192.168.1.50`. La solución es una autoridad certificadora propia, y el
-servidor la crea y la reparte por ti.
+`192.168.1.50`. La solución es una autoridad certificadora propia. La pone el
+Caddy de este proyecto, que es quien termina el TLS: cada proyecto tiene el
+suyo, con su CA, y la aplicación lo reconfigura en caliente por su API de admin
+(que no se publica fuera de la red de Docker).
 
-1. Entra como administrador y pulsa **Ajustes** en la barra superior.
-2. Revisa las direcciones que debe cubrir el certificado (viene rellenado con
-   la que estás usando y las IPs del servidor) y pulsa **Crear certificado**.
-3. **Descarga `ca.crt` e instálalo** en cada PC y móvil. La página trae las
-   instrucciones de Windows, Android, iPhone, macOS y Linux. Desde el móvil
-   puedes abrir directamente `http://<ip>:<puerto>/ca.crt` — no hace falta
-   iniciar sesión.
-4. Reinicia el servidor: `docker compose restart`.
-5. Entra por `https://<ip>:<puerto>`.
+Todo se hace en **Ajustes → Conexión y HTTPS**, por orden:
+
+1. **Emitir el certificado.** Revisa las direcciones que debe cubrir (viene
+   rellenado con la que estás usando y las IPs del servidor; `*.casa.lan` vale
+   para todo un dominio). Emitir **no enciende nada**: el puerto HTTPS (7433)
+   sirve solo una página de prueba.
+2. **Descargar la CA e instalarla** en cada PC y móvil. La página trae las
+   instrucciones de Windows, Android, iPhone, macOS y Linux, y la huella
+   SHA-256 para comprobar que es la buena. Desde el móvil puedes abrir
+   directamente `http://<ip>:7080/ca.crt`, sin iniciar sesión.
+3. **Comprobar en este aparato.** El navegador abre una conexión cifrada al
+   puerto HTTPS: si se completa sin aviso, ese aparato se fía del certificado.
+   Hazlo en cada uno antes de activar.
+4. **Activar.** Se aplica al momento, sin reiniciar. Desde ahí entra por
+   `https://<ip>:7433`. El `http://<ip>:7080` **sigue funcionando** en claro,
+   como acceso de rescate si algún día el certificado deja de valer.
+
+El botón **Ejecutar diagnóstico** comprueba desde el servidor, paso a paso: que
+Caddy responde, que hay certificado y CA, que el certificado valida **nombre a
+nombre con un handshake real**, que el puerto HTTPS lleva a esta aplicación, si
+estás entrando por una dirección que el certificado no cubre y si hay puertos
+elegidos que Docker aún no publica. El primer paso en rojo dice qué arreglar.
 
 Detalles que evitan los tropiezos habituales:
 
 - **En iPhone hay un segundo paso** que casi todo el mundo se salta: después de
   instalar el perfil, hay que activarlo en *Ajustes → General → Información →
-  Ajustes de confianza de certificados*. Sin eso el aviso sigue saliendo.
-- **Si cambia la IP del servidor**, usa *Regenerar certificado*: se firma con la
-  misma autoridad, así que **no** hay que reinstalar nada en los dispositivos.
-- **Desactivar el HTTPS no borra los certificados**, para que reactivarlo no
-  obligue a repetir la instalación en todos lados.
-- La clave privada de la autoridad (`ca.key`) vive en `/data/tls` con permisos
-  `600` y **nunca** se sirve por HTTP. Guárdala como guardarías una contraseña:
-  quien la tenga puede suplantar cualquier web ante los dispositivos que hayan
-  instalado la CA. `./docker-update.sh` la copia a `backups/tls` al actualizar.
-- Si un certificado roto impidiera arrancar, `HTTPS_ENABLED=false` en `.env`
-  fuerza el arranque en HTTP.
+  Ajustes de confianza de certificados* («Caddy Local Authority»).
+- **Si cambia la IP del servidor**, añade la nueva y pulsa *Reemitir*: se firma
+  con la misma CA, así que **no** hay que reinstalar nada en los aparatos.
+- **Desactivar el HTTPS no borra la CA**: reactivarlo no obliga a repetir la
+  instalación en todos lados.
+- **Las sesiones de HTTP y de HTTPS son independientes**: con los dos puertos a
+  la vez, la cookie de HTTPS lleva `Secure` y un nombre propio, para que el
+  navegador no rompa el login por el puerto en claro. Por lo mismo no se envía
+  HSTS, que convertiría en `https://` también el puerto de rescate.
+- **Puertos:** se eligen en el mismo panel y se aplican con `./docker-up.sh`.
+  Un puerto fijado en `.env` (`PORT`, `HTTPS_PORT`) manda y sale bloqueado.
+  Con el HTTPS activo su puerto no se cambia, porque los aparatos apuntan a él.
+- La clave privada de la CA vive en el volumen de Caddy y la aplicación ni
+  siquiera lo monta. `./docker-update.sh` la copia a `backups/caddy-pki`:
+  guárdala como guardarías una contraseña.
+- `HTTPS_ENABLED=false` en `.env` es la salida de emergencia: Caddy sirve solo
+  en claro aunque el panel diga activo.
+- Abre los dos puertos en el firewall del servidor:
+  `sudo ufw allow 7080/tcp && sudo ufw allow 7433/tcp`.
+
+**Si vienes de la 1.x:** el HTTPS anterior (certificado propio servido por la
+aplicación) desaparece, y al actualizar el servidor vuelve a HTTP por el mismo
+puerto de siempre. Hay que emitir el certificado de nuevo e **instalar la CA
+nueva** en los aparatos. La CA vieja no se puede reutilizar: se creó sin
+permitir una CA intermedia, y Caddy firma siempre a través de una. Los ficheros
+viejos de `/data/tls` no se borran.
 
 Esto cifra el tráfico dentro de tu red. Para exponer el servidor a internet
 sigue siendo mejor un proxy con un certificado público:
@@ -258,8 +327,9 @@ viajan en claro y cualquiera en el mismo camino las lee.
 
 Para exponerlo a internet hacen falta dos cosas, y las dos:
 
-1. **Un proxy inverso con TLS** delante (Caddy es el de menos trabajo; también
-   valen nginx o Traefik).
+1. **Un proxy inverso con TLS para todo** delante (por ejemplo, otro Caddy con
+   un dominio y Let's Encrypt, nginx o Traefik), y sin publicar el puerto en
+   claro.
 2. **`BEHIND_PROXY=true` en `.env`.** Marca las cookies como `Secure` y hace que
    el servidor lea la IP real del cliente de las cabeceras `X-Forwarded-*`. Sin
    esto, todas las peticiones parecen venir del proxy y el bloqueo por intentos
@@ -267,7 +337,8 @@ Para exponerlo a internet hacen falta dos cosas, y las dos:
 
    Actívalo **solo cuando el proxy ya esté puesto**: con `Secure` y sin TLS, el
    navegador nunca devuelve la cookie y el login se queda en un bucle sin
-   ningún mensaje de error.
+   ningún mensaje de error. No lo actives para el Caddy propio del proyecto:
+   rompería el login por el puerto HTTP, que con él sigue en claro.
 
 Conviene además ponerle un `MAX_UPLOAD_MB` y un `USER_QUOTA_MB`. Ojo con dos
 cosas al exponerlo:

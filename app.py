@@ -17,8 +17,9 @@ import uuid
 from datetime import datetime, timedelta, timezone
 
 from flask import (
-    Flask, Request as PeticionBase, request, redirect, url_for, render_template,
-    send_from_directory, send_file, abort, flash, g, jsonify, session
+    Config as ConfigBase, Flask, Request as PeticionBase, request, redirect,
+    url_for, render_template, send_from_directory, send_file, abort, flash, g,
+    jsonify, session, has_request_context, Response
 )
 from flask_login import (
     LoginManager, UserMixin, login_user, logout_user,
@@ -33,13 +34,15 @@ from PIL import Image
 from pypdf import PdfReader, PdfWriter
 
 import ajustes
+import estado
+import metadatos
 import tls
 
 # Versión del código. Es la única fuente: docker-update.sh la lee de aquí
 # para etiquetar la imagen que construye (porfolio de imágenes etiquetadas =
 # poder volver atrás en segundos) y /api/health la devuelve para saber qué
 # versión está realmente en marcha, no cuál crees que desplegaste.
-__version__ = "1.3.0"
+__version__ = "2.0.0"
 
 # Explicit allowlist of MIME types that are safe to render inline (never
 # includes text/html, xml, or svg, which could execute script if previewed
@@ -119,7 +122,13 @@ def ajuste_bool(seccion, clave, env, defecto):
     return bool(defecto)
 
 
-SERVER_PORT = ajuste_int("server", "port", "PORT", 8000)
+SERVER_PORT = ajuste_int("server", "port", "PORT", tls.PUERTO_HTTP_POR_DEFECTO)
+HTTPS_PORT = ajuste_int("server", "https_port", "HTTPS_PORT", tls.PUERTO_HTTPS_POR_DEFECTO)
+
+# Ruta de exiftool para "Ver metadatos". Se resuelve una vez al arrancar: si no
+# está instalado, el botón no se pinta en vez de fallar al pulsarlo.
+EXIFTOOL_PATH = ajuste("metadata", "exiftool", "EXIFTOOL_PATH", metadatos.EJECUTABLE_POR_DEFECTO)
+EXIFTOOL_DISPONIBLE = metadatos.disponible(EXIFTOOL_PATH)
 
 # ── Ajustes que se cambian desde la web ───────────────────────────────────────
 # Límites de subida y política de acceso viven en ajustes.py y se leen en cada
@@ -287,22 +296,68 @@ def limpiar_temporales_huerfanos():
 # detrás de uno deja las cookies viajando sin la marca Secure.
 BEHIND_PROXY = ajuste_bool("security", "behind_proxy", "BEHIND_PROXY", False)
 
-# HTTPS propio: el servidor sirve TLS él mismo con un certificado firmado por
-# una CA local, sin proxy delante. Desactivado hasta que se active desde
-# Administración → HTTPS, porque activarlo sin haber instalado antes la CA en
-# los dispositivos deja a todo el mundo con un aviso rojo.
-#
-# El estado NO vive en config.ini ni en .env: ninguno de los dos se puede
-# escribir desde dentro del contenedor. Vive en el volumen de datos, junto a
-# los propios certificados, que es lo que también mira docker-entrypoint.sh
-# para decidir si arrancar gunicorn con TLS.
-HTTPS_ACTIVO = tls.esta_activo(DATA_DIR)
+# HTTPS de la red local: lo termina el Caddy propio de este proyecto (ver
+# tls.py) y se gobierna desde Administración → HTTPS. La app siempre habla en
+# claro con Caddy; el estado vive en el volumen de datos, porque ni config.ini
+# ni .env se pueden escribir desde dentro del contenedor.
+TLS = tls.ServicioTls(tls.ConfigTls.desdeEntorno(DATA_DIR, SERVER_PORT, HTTPS_PORT))
 
+# Con el Caddy propio, HTTP y HTTPS conviven en dos puertos del mismo host, y
+# la política de las cookies tiene que ser POR PETICIÓN, no una para todo:
+#
+#   · Por https llevan Secure y un nombre propio (sufijo _https). Las cookies
+#     no distinguen puertos, y Chromium no deja que un origen en claro
+#     sobrescriba una cookie Secure del mismo nombre: con un nombre compartido,
+#     quien hubiera entrado antes por HTTPS ya no podría iniciar sesión por HTTP.
+#   · Por http, sin Secure (el navegador la descartaría y el login entraría en
+#     bucle) y con el nombre de siempre, para no cerrar las sesiones abiertas.
+#
+# BEHIND_PROXY=true significa lo contrario: un proxy ajeno con TLS para todo,
+# sin puerto en claro. Ahí Secure va siempre, como antes.
 _secure_cookies = str(ajuste("security", "secure_cookies", "SECURE_COOKIES", "auto")).lower()
-SECURE_COOKIES = (
-    (BEHIND_PROXY or HTTPS_ACTIVO) if _secure_cookies == "auto"
-    else _secure_cookies in ("1", "true", "yes", "on", "si", "sí")
-)
+if _secure_cookies == "auto":
+    SECURE_COOKIES = BEHIND_PROXY
+    COOKIES_POR_ESQUEMA = not BEHIND_PROXY
+else:
+    SECURE_COOKIES = _secure_cookies in ("1", "true", "yes", "on", "si", "sí")
+    COOKIES_POR_ESQUEMA = False
+
+SUFIJO_COOKIE_HTTPS = "_https"
+
+
+class ConfigSegunEsquema(ConfigBase):
+    """app.config que responde las claves de las cookies según el esquema de la petición.
+
+    Flask (la cookie de sesión) y Flask-Login (la de «recuérdame») leen estas
+    claves de app.config cada vez que emiten o leen la cookie. Cambiarlas por
+    petición reasignando app.config no vale: con varios hilos, una petición
+    https le cambiaría la política a otra http que se atiende a la vez. Aquí
+    no se escribe nada; la respuesta depende de la petición en curso.
+    """
+
+    CLAVES = frozenset({
+        "SESSION_COOKIE_NAME", "SESSION_COOKIE_SECURE",
+        "REMEMBER_COOKIE_NAME", "REMEMBER_COOKIE_SECURE",
+    })
+    porEsquema = False
+
+    def _segunEsquema(self, clave, valor):
+        if (not self.porEsquema or clave not in self.CLAVES
+                or not has_request_context() or not request.is_secure):
+            return valor
+        return True if clave.endswith("_SECURE") else f"{valor}{SUFIJO_COOKIE_HTTPS}"
+
+    def __getitem__(self, clave):
+        return self._segunEsquema(clave, super().__getitem__(clave))
+
+    def get(self, clave, defecto=None):
+        # dict.get no pasa por __getitem__: sin esto Flask-Login, que usa
+        # config.get(), se saltaría la política.
+        return self[clave] if clave in self else defecto
+
+
+class AppConCookiesPorEsquema(Flask):
+    config_class = ConfigSegunEsquema
 
 
 # Segundos que una petición espera a que se libere la base de datos antes de
@@ -312,7 +367,8 @@ DB_TIMEOUT_S = ajuste_int("server", "db_timeout_seconds", "DB_TIMEOUT_SECONDS", 
 
 os.makedirs(UPLOAD_DIR, exist_ok=True)
 
-app = Flask(__name__)
+app = AppConCookiesPorEsquema(__name__)
+app.config.porEsquema = COOKIES_POR_ESQUEMA
 app.request_class = PeticionConSubidaDirecta
 _secret_key = os.environ.get("SECRET_KEY")
 if not _secret_key:
@@ -333,7 +389,13 @@ app.secret_key = _secret_key
 # fallidos contaría todos los intentos del mundo en el mismo cubo, con lo que o
 # no bloquea nunca o bloquea a todos a la vez. x_for=1 porque se confía en UN
 # salto: el proxy propio, que reescribe la cabecera.
-if BEHIND_PROXY:
+#
+# Con el Caddy propio (CADDY_ADMIN_URL) también: es un proxy, la app no
+# publica su puerto y solo se llega a ella a través de él, y Caddy fija él
+# mismo X-Forwarded-For y X-Forwarded-Proto sin dejar pasar los del cliente.
+# x_proto es lo que hace que request.is_secure sepa si la petición original
+# llegó por el puerto HTTPS.
+if BEHIND_PROXY or TLS.gestionado():
     app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1, x_prefix=1)
 
 app.config["PERMANENT_SESSION_LIFETIME"] = timedelta(days=30)
@@ -344,19 +406,22 @@ app.config["SESSION_COOKIE_HTTPONLY"] = True
 app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
 app.config["REMEMBER_COOKIE_HTTPONLY"] = True
 app.config["REMEMBER_COOKIE_SAMESITE"] = "Lax"
+# Explícito porque Flask-Login lo lee con un valor por defecto propio si falta,
+# y entonces ConfigSegunEsquema no tendría nombre al que añadir el sufijo.
+app.config["REMEMBER_COOKIE_NAME"] = "remember_token"
 # Secure impide que el navegador mande la cookie por HTTP en claro. Solo se
 # puede activar si hay TLS delante: sobre HTTP pelado el navegador nunca
-# devolvería la cookie y el login quedaría en un bucle sin explicación. De ahí
-# que el valor por defecto sea "auto" = lo mismo que behind_proxy.
+# devolvería la cookie y el login quedaría en un bucle sin explicación. Con
+# "auto", ConfigSegunEsquema lo activa en cada petición que llega por HTTPS.
 app.config["SESSION_COOKIE_SECURE"] = SECURE_COOKIES
 app.config["REMEMBER_COOKIE_SECURE"] = SECURE_COOKIES
 
-if not SECURE_COOKIES:
+if not SECURE_COOKIES and not TLS.httpsActivo():
     log.warning(
-        "Cookies SIN marca Secure: la sesión y la contraseña viajan en claro. "
-        "Correcto solo en una LAN de confianza. Para cifrarlo: activa el HTTPS "
-        "desde Administración → HTTPS (certificado propio, sin salir de la LAN), "
-        "o pon un proxy con TLS delante y BEHIND_PROXY=true en .env."
+        "Sin HTTPS: la sesión y la contraseña viajan en claro. Correcto solo en "
+        "una LAN de confianza. Para cifrarlo: activa el HTTPS desde "
+        "Administración → HTTPS (certificado propio de la red local), o pon un "
+        "proxy con TLS delante y BEHIND_PROXY=true en .env."
     )
 
 login_manager = LoginManager(app)
@@ -463,6 +528,10 @@ def security_headers(response):
     response.headers.setdefault(
         "Permissions-Policy", "geolocation=(), microphone=(), camera=(), interest-cohort=()"
     )
+    # HSTS solo cuando TODO va cifrado (proxy ajeno con TLS). Con el Caddy
+    # propio no: la cabecera vale para el host entero sin mirar el puerto, y el
+    # navegador convertiría en https:// el puerto en claro, que es justo el
+    # acceso de rescate si el certificado deja de valer.
     if SECURE_COOKIES:
         response.headers.setdefault(
             "Strict-Transport-Security", "max-age=31536000; includeSubDomains"
@@ -485,7 +554,13 @@ def upload_demasiado_grande(error):
 def log_request(response):
     # Log de acceso tipo servidor web: ni waitress ni gunicorn (sin
     # --access-logfile) registran las peticiones por su cuenta.
-    if request.path.startswith("/static/"):
+    # El ping de la barra del pie llega cada minuto desde cada pestaña abierta:
+    # registrarlo enterraría las peticiones que sí interesan.
+    if request.path.startswith("/static/") or request.path == "/api/ping":
+        return response
+    # Igual con la prueba de velocidad: encadena decenas de peticiones en
+    # 20 s. Solo se registran las fallidas, que son las que dicen algo.
+    if request.path.startswith("/api/velocidad/") and response.status_code < 400:
         return response
     started = g.pop("request_started_at", None)
     took_ms = (time.monotonic() - started) * 1000 if started else 0
@@ -858,6 +933,7 @@ def template_helpers():
         human_size=human_size,
         is_previewable=is_previewable,
         supports_metadata_removal=supports_metadata_removal,
+        exiftool_disponible=EXIFTOOL_DISPONIBLE,
         min_password_length=longitud_minima_password(),
         # Se pinta en el pie de todas las páginas. Saber a simple vista qué
         # versión está sirviendo evita la duda de si una actualización llegó a
@@ -1218,6 +1294,42 @@ def strip_metadata(file_id):
     return redirect(url_for("index"))
 
 
+@app.route("/metadata/<int:file_id>")
+def ver_metadatos(file_id: int) -> tuple[Response, int] | Response:
+    """Devuelve en JSON los metadatos de un fichero leídos con exiftool.
+
+    Lo puede ver quien puede descargar el fichero: con el archivo en la mano
+    podría sacar lo mismo con exiftool, así que no se expone nada nuevo.
+
+    Args:
+        file_id: Id del fichero.
+
+    Returns:
+        JSON con "etiquetas" (lista de {grupo, nombre, valor}) y "recortado";
+        o {"error": ...} con 503 si falta exiftool y 422 si no se pudo leer.
+    """
+    db = get_db()
+    row = db.execute("SELECT * FROM files WHERE id = ?", (file_id,)).fetchone()
+    if not row:
+        abort(404)
+    if not can_access_file(row):
+        abort(403)
+    ruta = os.path.join(UPLOAD_DIR, row["stored_name"])
+    try:
+        resultado = metadatos.leerMetadatos(ruta, ejecutable=EXIFTOOL_PATH)
+    except metadatos.ExiftoolNoDisponible as exc:
+        return jsonify(error=exc.mensaje), 503
+    except metadatos.LecturaFallida as exc:
+        return jsonify(error=exc.mensaje), 422
+    return jsonify(
+        etiquetas=[
+            {"grupo": e.grupo, "nombre": e.nombre, "valor": e.valor}
+            for e in resultado.etiquetas
+        ],
+        recortado=resultado.recortado,
+    )
+
+
 @app.route("/delete/<int:file_id>", methods=["POST"])
 @login_required
 def delete_file(file_id):
@@ -1360,10 +1472,9 @@ def health():
     payload = {
         "status": "ok" if ok else "error",
         "version": __version__,
-        # docker-update.sh lo consulta para saber si sondear por http o https:
-        # con TLS activo, una comprobación en http no obtiene respuesta y daría
-        # por muerta una versión que funciona.
-        "https": HTTPS_ACTIVO,
+        # Si el puerto HTTPS de Caddy sirve la aplicación. El HTTP sigue
+        # siempre en claro, así que las sondas no dependen de esto.
+        "https": TLS.httpsActivo(),
         "checks": checks,
     }
     return jsonify(payload), (200 if ok else 503)
@@ -1413,24 +1524,99 @@ def api_version():
     })
 
 
+# ── Barra de conexión del pie ─────────────────────────────────────────────────
+# Latencia, velocidad de descarga y de subida entre ESTE navegador y el
+# servidor, más unos pocos datos del servidor. La medición la hace app.js; aquí
+# solo están los extremos que la hacen posible. Todo menos el ping pide sesión:
+# la prueba de velocidad mueve megas y el estado dice cuánto disco queda.
+
+@app.route("/api/ping")
+def api_ping() -> Response:
+    """Respuesta vacía para medir la latencia de ida y vuelta.
+
+    Returns:
+        Un 204 sin cuerpo y sin caché.
+    """
+    return Response(status=204, headers={"Cache-Control": "no-store"})
+
+
+@app.route("/api/estado")
+@login_required
+def api_estado() -> Response:
+    """Datos del servidor que pinta la barra del pie.
+
+    Returns:
+        JSON con el tiempo en marcha, el disco libre, si el HTTPS está activo
+        y el tamaño máximo que admite la prueba de subida desde este cliente.
+    """
+    libreMb = espacio_libre_mb()
+    enMarcha = estado.segundosEnMarcha()
+    # Lo fija make_session_permanent para ESTA petición según el ajuste y la
+    # IP de origen: la prueba de subida no puede pasarse de ahí o recibiría un
+    # 413 (y con él un aviso de "archivo demasiado grande" sin sentido).
+    limiteSubida = app.config.get("MAX_CONTENT_LENGTH")
+    maxSubida = estado.MAX_BYTES_PRUEBA if not limiteSubida else min(
+        estado.MAX_BYTES_PRUEBA, limiteSubida // 2
+    )
+    return jsonify({
+        "enMarchaSegundos": enMarcha,
+        "enMarcha": estado.formatearDuracion(enMarcha),
+        "discoLibre": None if libreMb is None else human_size(libreMb * 1024 * 1024),
+        "https": TLS.httpsActivo(),
+        "maxSubidaBytes": maxSubida,
+        "maxDescargaBytes": estado.MAX_BYTES_PRUEBA,
+    })
+
+
+@app.route("/api/velocidad/descarga")
+@login_required
+def api_velocidad_descarga() -> Response:
+    """Emite bytes de relleno para medir la velocidad de descarga.
+
+    Query args:
+        bytes: Tamaño pedido; se acota a estado.MAX_BYTES_PRUEBA.
+
+    Returns:
+        Un flujo application/octet-stream con Content-Length exacto.
+    """
+    totalBytes = estado.acotarBytes(request.args.get("bytes", type=int))
+    return Response(
+        estado.flujoDescarga(totalBytes),
+        mimetype="application/octet-stream",
+        headers={"Content-Length": str(totalBytes), "Cache-Control": "no-store"},
+    )
+
+
+@app.route("/api/velocidad/subida", methods=["POST"])
+@login_required
+def api_velocidad_subida() -> Response:
+    """Recibe y descarta bytes para medir la velocidad de subida.
+
+    El cuerpo no toca el disco: se lee del socket y se tira. Pasa por el CSRF
+    como cualquier POST (app.js manda el token en la cabecera X-CSRFToken).
+
+    Returns:
+        JSON con los bytes recibidos.
+    """
+    recibidos = estado.consumirSubida(request.stream)
+    return jsonify({"bytes": recibidos})
+
+
 @app.route("/ca.crt")
 def descargar_ca():
-    """El certificado de la CA, para instalarlo en el PC y en el móvil.
+    """El certificado raíz de la CA interna de Caddy, para instalarlo en cada aparato.
 
-    Es público a propósito, sin sesión: es la única forma de que un dispositivo
-    nuevo pueda confiar en el servidor. No hay nada que proteger — un
-    certificado de CA es la parte pública, y el servidor lo manda entero en
-    cada handshake TLS. Lo que jamás se sirve es ca.key, que está en el mismo
-    directorio y es lo que permitiría suplantar al servidor.
-
-    Se sirve también por HTTPS aunque el navegador todavía no confíe: en un
-    móvil nuevo se acepta el aviso una vez, se instala la CA, y a partir de ahí
-    el aviso desaparece para siempre.
+    Es público a propósito, sin sesión: es la única forma de que un aparato
+    nuevo pueda confiar en el servidor. Es la parte pública de la CA (viaja en
+    cada handshake TLS); la clave privada se queda en el volumen de Caddy, que
+    esta aplicación ni siquiera monta.
     """
-    if not tls.estado(DATA_DIR)["hay_ca"]:
+    try:
+        raiz = TLS.raizCa()
+    except tls.ErrorTls:
         abort(404)
     respuesta = app.response_class(
-        tls.leer_ca_pem(DATA_DIR),
+        raiz,
         # Este tipo MIME es lo que hace que Android ofrezca instalarlo como
         # certificado y que Safari lo trate como perfil de configuración. Con
         # application/octet-stream se descarga como un fichero cualquiera y el
@@ -1452,7 +1638,7 @@ def admin_ajustes():
     Lo que se guarda va al volumen de datos, no a config.ini ni a .env: el
     primero se monta en solo lectura y el segundo ni siquiera está dentro del
     contenedor, así que son los dos únicos sitios donde la aplicación NO puede
-    escribir.
+    escribir. El HTTPS tiene su propio panel en /admin/https.
     """
     if not current_user.is_admin:
         abort(403)
@@ -1463,30 +1649,6 @@ def admin_ajustes():
         if accion == "restablecer":
             ajustes.restablecer(DATA_DIR)
             flash("Ajustes restablecidos a los valores de fábrica.", "success")
-            return redirect(url_for("admin_ajustes"))
-
-        if accion in ("activar_https", "desactivar_https"):
-            try:
-                if accion == "activar_https":
-                    nombres = [request.host]
-                    nombres += request.form.get("nombres_https", "").replace(",", " ").split()
-                    estado = tls.activar(DATA_DIR, nombres)
-                    log.info("HTTPS activado; el certificado cubre %s", estado["nombres"])
-                    flash(
-                        "HTTPS preparado. Ahora descarga el certificado, instálalo "
-                        "en tus dispositivos y reinicia el servidor.",
-                        "success",
-                    )
-                    return redirect(url_for("admin_https"))
-                tls.desactivar(DATA_DIR)
-                flash(
-                    "HTTPS desactivado. Reinicia el servidor para volver a HTTP. "
-                    "Los certificados se conservan por si lo reactivas.",
-                    "success",
-                )
-            except Exception as exc:
-                log.exception("Fallo al cambiar el estado del HTTPS")
-                flash(f"No se pudo cambiar el HTTPS: {exc}", "error")
             return redirect(url_for("admin_ajustes"))
 
         # Guardar los valores numéricos. Se validan TODOS antes de escribir
@@ -1518,7 +1680,6 @@ def admin_ajustes():
             flash("Ajustes guardados. Se aplican al momento.", "success")
         return redirect(url_for("admin_ajustes"))
 
-    estado_tls = tls.estado(DATA_DIR)
     campos = []
     for clave, definicion in ajustes.DEFINICIONES.items():
         campos.append({
@@ -1533,13 +1694,61 @@ def admin_ajustes():
         "ajustes.html",
         grupos=ajustes.GRUPOS,
         campos=campos,
-        estado_tls=estado_tls,
-        https_activo=HTTPS_ACTIVO,
+        https_activo=TLS.httpsActivo(),
         https_en_uso=request.is_secure,
-        nombres_sugeridos=" ".join(
-            dict.fromkeys([request.host] + tls.nombres_del_sistema())
-        ),
     )
+
+
+# ── Panel de HTTPS ────────────────────────────────────────────────────────────
+# Solo para la cuenta de administración (la que se crea en /setup: los
+# usuarios que se dan de alta después nunca son administradores). Toda la
+# lógica vive en tls.ServicioTls; aquí solo se traduce formulario ↔ servicio.
+
+def _host_actual():
+    """Dirección por la que ha llegado la petición, sin puerto.
+
+    Con Caddy delante, ProxyFix la toma de X-Forwarded-Host, que Caddy fija
+    con el Host original: es lo que el administrador tiene en la barra.
+    """
+    return tls.hostSinPuerto(request.host)
+
+
+def _origen_https(host, puerto):
+    """Origen https://host:puerto, con corchetes si el host es una IPv6."""
+    return f"https://[{host}]:{puerto}" if ":" in host else f"https://{host}:{puerto}"
+
+
+def _accion_https(accion, host):
+    """Ejecuta una acción del formulario del panel y devuelve el mensaje de éxito.
+
+    Raises:
+        tls.ErrorTls: lo que el servicio rechace, con su explicación.
+        ValueError: acción desconocida.
+    """
+    if accion == "emitir":
+        nombres = TLS.emitirCertificado(request.form.get("nombres", ""), host)
+        if TLS.httpsActivo():
+            return ("Certificado reemitido para " + ", ".join(nombres) +
+                    " con la misma CA: no hay que reinstalar nada en los aparatos.")
+        return ("Certificado emitido para " + ", ".join(nombres) + ". Descarga la CA, "
+                "instálala y comprueba cada aparato antes de activar el HTTPS.")
+    if accion == "activar":
+        TLS.activar(host)
+        return (f"HTTPS activo en {_origen_https(host, TLS.config.puertoHttps)}. "
+                f"El puerto {TLS.config.puertoHttp} sigue en claro como acceso de rescate.")
+    if accion == "desactivar":
+        TLS.desactivar()
+        return "HTTPS desactivado. La CA se conserva: al reactivarlo no hay que reinstalarla."
+    if accion == "puertos":
+        estado = TLS.elegirPuertos(request.form.get("puerto_http"), request.form.get("puerto_https"))
+        if TLS.puertosPendientes():
+            return (f"Puertos guardados (HTTP {estado['puertoHttp']}, HTTPS {estado['puertoHttps']}). "
+                    "Se aplican al ejecutar ./docker-up.sh en el servidor.")
+        return "Puertos guardados: son los que ya están publicados."
+    if accion == "comprobar":
+        TLS.levantarComprobacion()
+        return None
+    raise ValueError(accion)
 
 
 @app.route("/admin/https", methods=["GET", "POST"])
@@ -1547,65 +1756,48 @@ def admin_ajustes():
 def admin_https():
     if not current_user.is_admin:
         abort(403)
+    host = _host_actual()
 
     if request.method == "POST":
-        accion = request.form.get("accion")
-        # Los nombres que tendrá que cubrir el certificado. El que de verdad
-        # importa se conoce sin preguntar: la dirección por la que el propio
-        # administrador ha llegado hasta aquí, que por definición funciona.
-        # Dentro del contenedor no hay forma de averiguarla (solo se ve la IP
-        # del puente de Docker), así que este es el único dato fiable.
-        nombres = [request.host]
-        nombres += request.form.get("nombres", "").replace(",", " ").split()
-
+        accion = request.form.get("accion", "")
+        destino = url_for("admin_https")
         try:
-            if accion == "activar":
-                estado = tls.activar(DATA_DIR, nombres)
-                log.info("HTTPS activado; el certificado cubre %s", estado["nombres"])
-                flash(
-                    "HTTPS preparado. Descarga el certificado, instálalo en tus "
-                    "dispositivos y reinicia el servidor para que empiece a usarse.",
-                    "success",
-                )
-            elif accion == "regenerar":
-                # Con la MISMA CA: los dispositivos que ya la tienen instalada
-                # siguen confiando, así que no hay que volver a tocarlos. Es lo
-                # que se usa cuando cambia la IP del servidor.
-                tls.generar_certificado_servidor(DATA_DIR, nombres)
-                flash(
-                    "Certificado regenerado con la misma CA: no hace falta "
-                    "reinstalar nada en los dispositivos. Reinicia el servidor.",
-                    "success",
-                )
-            elif accion == "desactivar":
-                tls.desactivar(DATA_DIR)
-                flash(
-                    "HTTPS desactivado. Reinicia el servidor para volver a HTTP. "
-                    "Los certificados se conservan por si quieres reactivarlo.",
-                    "success",
-                )
-            else:
-                flash("Acción no reconocida.", "error")
-        except Exception as exc:
-            log.exception("Fallo al preparar el HTTPS")
-            flash(f"No se pudo completar la operación: {exc}", "error")
-        return redirect(url_for("admin_https"))
+            mensaje = _accion_https(accion, host)
+            if mensaje:
+                flash(mensaje, "success")
+            if accion == "comprobar":
+                destino = url_for("admin_https", comprobar=1, _anchor="comprobar")
+        except tls.ErrorTls as error:
+            # Errores esperables (validación, conflicto, proxy caído): el
+            # mensaje ya está escrito para el administrador.
+            log.warning("[tls] %s rechazado: %s", accion, error.mensaje)
+            flash(error.mensaje, "error")
+        except ValueError:
+            flash("Acción no reconocida.", "error")
+        return redirect(destino)
 
-    estado = tls.estado(DATA_DIR)
-    return render_template(
+    estado = TLS.estadoPublico(host)
+    diagnostico = TLS.diagnosticar(host) if request.args.get("diagnostico") == "1" else None
+    # El origen acaba en la cabecera CSP, y el Host lo escribe el cliente: un
+    # ";" colaría directivas. Solo se usa si es un nombre o una IP válidos.
+    nombre_valido = tls.normalizarNombres([host])
+    origen_prueba = _origen_https(nombre_valido[0] if nombre_valido else "localhost",
+                                  TLS.config.puertoHttps)
+    respuesta = app.make_response(render_template(
         "https.html",
         estado=estado,
-        # Si el certificado no cubre la dirección por la que se está entrando,
-        # el navegador seguirá avisando por mucho que la CA esté instalada. Es
-        # el fallo más desconcertante de todos, así que se detecta y se dice.
-        cubre_esta_direccion=tls.cubre(DATA_DIR, request.host) if estado["hay_certificado"] else False,
-        host_actual=request.host,
-        nombres_sugeridos=" ".join(
-            dict.fromkeys([request.host] + tls.nombres_del_sistema())
-        ),
+        diagnostico=diagnostico,
+        comprobar=request.args.get("comprobar") == "1",
+        origen_prueba=origen_prueba,
         https_en_uso=request.is_secure,
-        activo=HTTPS_ACTIVO,
+    ))
+    # La comprobación «en este aparato» hace un fetch al puerto HTTPS, que es
+    # otro origen: la CSP general (default-src 'self') lo bloquearía. Se abre
+    # solo ese origen y solo en esta página.
+    respuesta.headers["Content-Security-Policy"] = (
+        CSP_PAGINAS + f"; connect-src 'self' {origen_prueba}"
     )
+    return respuesta
 
 
 def lan_ip():
@@ -1624,6 +1816,9 @@ def lan_ip():
 init_db()
 limpiar_temporales_huerfanos()
 log.info("Datos en %s (base de datos: %s)", DATA_DIR, DB_PATH)
+# Reaplica en Caddy el HTTPS guardado (solo con Docker); en un hilo para no
+# retrasar el arranque ni depender de que el proxy ya esté escuchando.
+TLS.convergerEnSegundoPlano()
 
 if __name__ == "__main__":
     # El servidor de desarrollo de Flask es de un solo hilo y limita el

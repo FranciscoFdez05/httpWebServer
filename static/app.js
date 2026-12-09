@@ -15,6 +15,9 @@
     const overlay = document.getElementById(id);
     if (!overlay) return;
     overlay.classList.remove('open');
+    // Aviso para quien tenga trabajo en marcha dentro del modal (la prueba de
+    // velocidad lo usa para cortarse).
+    overlay.dispatchEvent(new Event('modal-cerrado'));
     // El cuerpo de la vista previa se vacía al cerrar: si no, el <video> o el
     // <audio> siguen sonando detrás del modal cerrado.
     const previewBody = document.getElementById('preview-body');
@@ -75,7 +78,105 @@
       // así que es texto ajeno y no puede acabar interpretándose como HTML.
       if (celda) celda.textContent = campos[id] || '';
     });
+    const cuerpo = document.getElementById('props-exif-body');
+    const estado = document.getElementById('props-exif-estado');
+    cuerpo.innerHTML = '';
+    if (data.exif) {
+      cargarExif(data.fileId, cuerpo, estado);
+    } else {
+      // Sin exiftool no hay nada que pedir, pero se dice por qué: si no, la
+      // sección vacía parece un fallo.
+      estado.textContent = 'exiftool no está instalado en el servidor.';
+    }
     openModal('props-overlay');
+  }
+
+  // ── Metadatos (exiftool) ───────────────────────────────────────────────────
+  // Contador de peticiones: si se abre otro fichero antes de que responda el
+  // primero, la respuesta tardía no debe pintar encima de la nueva. Es único
+  // para los dos modales porque solo uno puede estar abierto a la vez.
+  let exifPeticion = 0;
+
+  function pintarExif(etiquetas, cuerpo) {
+    cuerpo.innerHTML = '';
+    let grupoActual = null;
+    etiquetas.forEach(function (e) {
+      if (e.grupo !== grupoActual) {
+        grupoActual = e.grupo;
+        const filaGrupo = document.createElement('tr');
+        filaGrupo.className = 'exif-grupo';
+        const celdaGrupo = document.createElement('td');
+        celdaGrupo.colSpan = 2;
+        celdaGrupo.textContent = e.grupo;
+        filaGrupo.appendChild(celdaGrupo);
+        cuerpo.appendChild(filaGrupo);
+      }
+      const fila = document.createElement('tr');
+      fila.dataset.grupo = e.grupo;
+      const nombre = document.createElement('td');
+      const valor = document.createElement('td');
+      // textContent: los valores salen del propio fichero subido (título,
+      // autor, comentarios) y son texto ajeno, nunca HTML.
+      nombre.textContent = e.nombre;
+      valor.textContent = e.valor;
+      fila.appendChild(nombre);
+      fila.appendChild(valor);
+      cuerpo.appendChild(fila);
+    });
+  }
+
+  function filtrarExif() {
+    const texto = document.getElementById('exif-filtro').value.trim().toLowerCase();
+    const visiblesPorGrupo = {};
+    document.querySelectorAll('#exif-body tr[data-grupo]').forEach(function (fila) {
+      const coincide = !texto || fila.textContent.toLowerCase().indexOf(texto) !== -1 ||
+        fila.dataset.grupo.toLowerCase().indexOf(texto) !== -1;
+      fila.classList.toggle('hidden', !coincide);
+      if (coincide) visiblesPorGrupo[fila.dataset.grupo] = true;
+    });
+    document.querySelectorAll('#exif-body tr.exif-grupo').forEach(function (fila) {
+      fila.classList.toggle('hidden', !visiblesPorGrupo[fila.textContent]);
+    });
+  }
+
+  function openExif(fileId, name) {
+    const estadoTexto = document.getElementById('exif-estado');
+    const filtro = document.getElementById('exif-filtro');
+    document.getElementById('exif-title').textContent = 'Metadatos — ' + name;
+    document.getElementById('exif-body').innerHTML = '';
+    filtro.value = '';
+    filtro.classList.add('hidden');
+    openModal('exif-overlay');
+    cargarExif(fileId, document.getElementById('exif-body'), estadoTexto, function () {
+      filtro.classList.remove('hidden');
+    });
+  }
+
+  function cargarExif(fileId, cuerpo, estadoTexto, alPintar) {
+    estadoTexto.textContent = 'Leyendo metadatos…';
+    const peticion = ++exifPeticion;
+    fetch('/metadata/' + encodeURIComponent(fileId), {cache: 'no-store'})
+      .then(function (r) {
+        return r.json().catch(function () { return {}; }).then(function (datos) {
+          if (!r.ok) throw new Error(datos.error || 'No se pudieron leer los metadatos.');
+          return datos;
+        });
+      })
+      .then(function (datos) {
+        if (peticion !== exifPeticion) return;
+        if (!datos.etiquetas || !datos.etiquetas.length) {
+          estadoTexto.textContent = 'Este archivo no tiene metadatos.';
+          return;
+        }
+        estadoTexto.textContent = datos.etiquetas.length + ' etiquetas' +
+          (datos.recortado ? ' (lista recortada: hay más)' : '');
+        if (alPintar) alPintar();
+        pintarExif(datos.etiquetas, cuerpo);
+      })
+      .catch(function (err) {
+        if (peticion !== exifPeticion) return;
+        estadoTexto.textContent = err.message;
+      });
   }
 
   // ── Comando wget ───────────────────────────────────────────────────────────
@@ -103,6 +204,133 @@
     }
   }
 
+  // ── Buscador y filtros de la lista de archivos ─────────────────────────────
+  // Todo ocurre sobre las filas ya pintadas: el servidor solo manda lo que el
+  // usuario puede ver, así que filtrar aquí no puede enseñar nada de más.
+  const TIPOS_DOCUMENTO = [
+    'application/pdf', 'application/msword', 'application/rtf',
+    'application/vnd.ms-excel', 'application/vnd.ms-powerpoint',
+    'application/json', 'application/xml'
+  ];
+  const TIPOS_COMPRIMIDO = [
+    'application/zip', 'application/x-tar', 'application/gzip',
+    'application/x-gzip', 'application/x-7z-compressed',
+    'application/x-rar-compressed', 'application/vnd.rar', 'application/x-bzip2',
+    'application/x-xz'
+  ];
+
+  function categoriaMime(mime) {
+    const tipo = (mime || '').toLowerCase();
+    if (tipo.indexOf('image/') === 0) return 'imagen';
+    if (tipo.indexOf('video/') === 0) return 'video';
+    if (tipo.indexOf('audio/') === 0) return 'audio';
+    if (TIPOS_COMPRIMIDO.indexOf(tipo) !== -1) return 'comprimido';
+    // Los formatos de Office y LibreOffice tienen decenas de subtipos: se
+    // reconocen por el prefijo en vez de listarlos todos.
+    if (tipo.indexOf('text/') === 0 || TIPOS_DOCUMENTO.indexOf(tipo) !== -1 ||
+        tipo.indexOf('application/vnd.openxmlformats-officedocument') === 0 ||
+        tipo.indexOf('application/vnd.oasis.opendocument') === 0) return 'documento';
+    return 'otro';
+  }
+
+  // Sin mayúsculas ni tildes: buscar "cancion" tiene que encontrar "Canción".
+  function normalizar(texto) {
+    return (texto || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+  }
+
+  const COMPARADORES = {
+    'fecha-desc': function (a, b) { return a.fecha < b.fecha ? 1 : a.fecha > b.fecha ? -1 : 0; },
+    'fecha-asc': function (a, b) { return a.fecha < b.fecha ? -1 : a.fecha > b.fecha ? 1 : 0; },
+    'nombre-asc': function (a, b) { return a.nombreOrden.localeCompare(b.nombreOrden, 'es', {numeric: true}); },
+    'nombre-desc': function (a, b) { return b.nombreOrden.localeCompare(a.nombreOrden, 'es', {numeric: true}); },
+    'tamano-desc': function (a, b) { return b.tamano - a.tamano; },
+    'tamano-asc': function (a, b) { return a.tamano - b.tamano; }
+  };
+
+  function iniciarFiltros(caja) {
+    const cuerpo = document.getElementById('file-rows');
+    if (!cuerpo) return;
+    const campoNombre = document.getElementById('filtro-nombre');
+    const campoTipo = document.getElementById('filtro-tipo');
+    const campoVisibilidad = document.getElementById('filtro-visibilidad');
+    const campoUploader = document.getElementById('filtro-uploader');
+    const campoOrden = document.getElementById('filtro-orden');
+    const cuenta = document.getElementById('filtro-cuenta');
+    const vacio = document.getElementById('filtro-vacio');
+    const tabla = cuerpo.closest('.table-wrap');
+
+    // Lo que se compara se calcula una vez al cargar, no en cada tecla.
+    const filas = Array.from(cuerpo.rows).map(function (fila, indice) {
+      const d = fila.dataset;
+      return {
+        fila: fila,
+        indice: indice,
+        nombre: normalizar(d.nombre),
+        nombreOrden: d.nombre || '',
+        tipo: categoriaMime(d.mime),
+        visibilidad: d.visibility,
+        uploader: d.uploader,
+        tamano: Number(d.size) || 0,
+        fecha: d.fecha || ''
+      };
+    });
+
+    const aplicar = function () {
+      const terminos = normalizar(campoNombre.value).split(/\s+/).filter(Boolean);
+      const tipo = campoTipo.value;
+      const visibilidad = campoVisibilidad.value;
+      const uploader = campoUploader.value;
+      const comparar = COMPARADORES[campoOrden.value] || COMPARADORES['fecha-desc'];
+
+      let visibles = 0;
+      filas.forEach(function (f) {
+        // Cada palabra por separado: "factura 2025" encuentra
+        // "2025-factura-enero.pdf".
+        const coincide =
+          terminos.every(function (t) { return f.nombre.indexOf(t) !== -1; }) &&
+          (!tipo || f.tipo === tipo) &&
+          (!visibilidad || f.visibilidad === visibilidad) &&
+          (!uploader || f.uploader === uploader);
+        f.fila.classList.toggle('hidden', !coincide);
+        if (coincide) visibles++;
+      });
+
+      // El índice original desempata: Array.sort no es estable en todos los
+      // navegadores antiguos y las filas empatadas bailarían al teclear.
+      const ordenadas = filas.slice().sort(function (a, b) {
+        return comparar(a, b) || a.indice - b.indice;
+      });
+      const fragmento = document.createDocumentFragment();
+      ordenadas.forEach(function (f) { fragmento.appendChild(f.fila); });
+      cuerpo.appendChild(fragmento);
+
+      const filtrando = terminos.length || tipo || visibilidad || uploader;
+      cuenta.textContent = filtrando ? visibles + ' de ' + filas.length : '';
+      if (tabla) tabla.classList.toggle('hidden', visibles === 0);
+      if (vacio) vacio.classList.toggle('hidden', visibles !== 0);
+    };
+
+    caja.addEventListener('input', aplicar);
+    caja.addEventListener('change', aplicar);
+    document.getElementById('filtro-limpiar').addEventListener('click', function () {
+      campoNombre.value = '';
+      campoTipo.value = campoVisibilidad.value = campoUploader.value = '';
+      campoOrden.value = 'fecha-desc';
+      aplicar();
+      campoNombre.focus();
+    });
+    // Escape dentro del buscador lo vacía (el resto de Escape cierra modales,
+    // que aquí no hay abiertos mientras se escribe).
+    campoNombre.addEventListener('keydown', function (e) {
+      if (e.key === 'Escape' && campoNombre.value) {
+        campoNombre.value = '';
+        aplicar();
+      }
+    });
+    // El navegador puede restaurar los valores al volver con "atrás".
+    aplicar();
+  }
+
   // ── Lista de destinatarios (subida y permisos) ─────────────────────────────
   // Solo se muestra al elegir "privado — seleccionar personas".
   function sincronizarListaUsuarios() {
@@ -126,6 +354,72 @@
     const m = Math.floor(seconds / 60);
     const s = seconds % 60;
     return m > 0 ? m + ' min ' + s + ' s' : s + ' s';
+  }
+
+  // El navegador sustituye la selección de un <input type="file"> cada vez que
+  // se abre el diálogo, así que elegir archivos de dos carpetas en dos tandas
+  // dejaba solo la segunda. Se guarda la lista acumulada aparte y se vuelve a
+  // escribir en input.files con un DataTransfer: así el "required" del campo y
+  // el FormData(form) de la subida siguen viendo todos los archivos sin más
+  // cambios. Sin DataTransfer (navegadores muy viejos) queda el comportamiento
+  // original de reemplazar.
+  function prepararSelectorArchivos(input) {
+    const list = document.getElementById('file-list');
+    let elegidos = [];
+    let acumula = true;
+    try { new DataTransfer(); } catch (err) { acumula = false; }
+
+    const clave = function (f) { return f.name + '|' + f.size + '|' + f.lastModified; };
+
+    const volcar = function () {
+      const dt = new DataTransfer();
+      elegidos.forEach(function (f) { dt.items.add(f); });
+      input.files = dt.files;
+    };
+
+    const pintar = function () {
+      list.innerHTML = '';
+      elegidos.forEach(function (file, i) {
+        const li = document.createElement('li');
+        const nombre = document.createElement('span');
+        nombre.textContent = file.name + ' (' + formatBytes(file.size) + ')';
+        li.appendChild(nombre);
+        if (acumula) {
+          const quitar = document.createElement('button');
+          quitar.type = 'button';
+          quitar.className = 'file-list-quitar';
+          quitar.textContent = 'Quitar';
+          quitar.setAttribute('aria-label', 'Quitar ' + file.name);
+          quitar.addEventListener('click', function () {
+            elegidos.splice(i, 1);
+            volcar();
+            pintar();
+          });
+          li.appendChild(quitar);
+        }
+        list.appendChild(li);
+      });
+    };
+
+    input.addEventListener('change', function () {
+      const nuevos = Array.from(input.files);
+      if (!acumula) {
+        elegidos = nuevos;
+        pintar();
+        return;
+      }
+      // Cancelar el diálogo dispara "change" con la lista vacía en algunos
+      // navegadores: no debe borrar lo ya elegido.
+      const vistos = new Set(elegidos.map(clave));
+      nuevos.forEach(function (f) {
+        if (!vistos.has(clave(f))) {
+          vistos.add(clave(f));
+          elegidos.push(f);
+        }
+      });
+      volcar();
+      pintar();
+    });
   }
 
   function prepararSubida(form) {
@@ -202,10 +496,575 @@
     });
   }
 
+  // ── Cabecera: reloj ────────────────────────────────────────────────────────
+  function iniciarReloj(caja) {
+    const pintar = function () { caja.textContent = new Date().toLocaleString(); };
+    pintar();
+    setInterval(pintar, 1000);
+  }
+
+  // ── Pie: barra de conexión ─────────────────────────────────────────────────
+  // Lo que se mide es el camino entre ESTE navegador y el servidor, no la
+  // conexión a internet del servidor. Los resultados de la prueba de velocidad
+  // se guardan en sessionStorage para que no se pierdan al cambiar de página,
+  // y la prueba solo arranca al pulsar el botón: hacerla sola en cada página
+  // gastaría megas de datos móviles a quien entre desde fuera.
+  const CLAVE_VELOCIDAD = 'httpWebServer.velocidad';
+
+  function textoMbps(mbps) {
+    return mbps >= 100 ? mbps.toFixed(0) : mbps.toFixed(1);
+  }
+
+  function tokenCsrf() {
+    const meta = document.querySelector('meta[name="csrf-token"]');
+    return meta ? meta.content : '';
+  }
+
+  // Mediana de varias idas y vueltas: una sola es muy sensible a que el
+  // navegador esté abriendo la conexión o haciendo otra cosa en ese momento.
+  function medirLatencia(url) {
+    const tiempos = [];
+    const una = function () {
+      const inicio = performance.now();
+      return fetch(url, {cache: 'no-store', credentials: 'same-origin'}).then(function (r) {
+        if (!r.ok) throw new Error('HTTP ' + r.status);
+        tiempos.push(performance.now() - inicio);
+      });
+    };
+    return una().then(una).then(una).then(function () {
+      tiempos.sort(function (x, y) { return x - y; });
+      return tiempos[1];
+    });
+  }
+
+  // ── Prueba de velocidad (modal) ────────────────────────────────────────────
+  // Como las de los medidores públicos: cada fase dura un tiempo fijo en vez
+  // de mover un tamaño fijo, la aguja enseña la velocidad del último segundo y
+  // el resultado descarta el arranque. Antes se medía una sola petición de ~2 s
+  // y el arranque de TCP y el primer byte pesaban tanto que en local salían
+  // cifras absurdas (3 Mbps de descarga contra 600 de subida).
+  //
+  // Un solo flujo, no varios en paralelo: en Docker la app corre en gunicorn
+  // con dos workers síncronos, y dos flujos los ocuparían los dos durante 20 s,
+  // dejando el servidor sin atender a nadie más. Dentro de una LAN un flujo
+  // TCP llena el enlace de sobra.
+  const SEGUNDOS_FASE = 10;
+  // El primer tramo de cada fase no cuenta para el resultado: ahí TCP todavía
+  // está abriendo la ventana y el tamaño de las peticiones aún se está ajustando.
+  const SEGUNDOS_CALENTAMIENTO = 2;
+  const MUESTRAS_PING = 20;
+  // Cada petición se dimensiona para durar ~1 s: si fuesen más cortas, el coste
+  // de abrir cada una se comería la medida; más largas, y cortar la última al
+  // acabar la fase desperdiciaría tráfico.
+  const SEGUNDOS_POR_PETICION = 1;
+  const BYTES_PRIMERA_PETICION = 1024 * 1024;
+  const BYTES_PETICION_MINIMA = 64 * 1024;
+  const INTERVALO_MUESTREO_MS = 100;
+  const VENTANA_LECTURA_MS = 1000;
+  // La escala del indicador es logarítmica hasta 1 Gbps: así 5 Mbps en wifi y
+  // 900 Mbps por cable se leen los dos sin que uno quede pegado al cero.
+  const MBPS_FONDO_ESCALA = 1000;
+
+  function mbpsDe(bytes, segundos) {
+    return segundos > 0 ? (bytes * 8) / segundos / 1e6 : 0;
+  }
+
+  function fraccionEscala(mbps) {
+    return Math.min(1, Math.log10(1 + Math.max(0, mbps)) / Math.log10(1 + MBPS_FONDO_ESCALA));
+  }
+
+  function errorCancelada() {
+    const e = new Error('Prueba cancelada');
+    e.cancelada = true;
+    return e;
+  }
+
+  // Ping al servidor repetido; devuelve la mediana y el jitter (diferencia
+  // media entre pings consecutivos, que es como lo cuentan los medidores).
+  function medirPing(url, senal, alProgreso) {
+    const tiempos = [];
+    const una = function () {
+      const inicio = performance.now();
+      return fetch(url, {cache: 'no-store', credentials: 'same-origin', signal: senal})
+        .then(function (r) {
+          if (!r.ok) throw new Error('HTTP ' + r.status);
+          tiempos.push(performance.now() - inicio);
+          alProgreso(tiempos[tiempos.length - 1], tiempos.length / MUESTRAS_PING);
+          return tiempos.length < MUESTRAS_PING ? una() : null;
+        });
+    };
+    return una().then(function () {
+      const orden = tiempos.slice().sort(function (x, y) { return x - y; });
+      let jitter = 0;
+      for (let i = 1; i < tiempos.length; i++) jitter += Math.abs(tiempos[i] - tiempos[i - 1]);
+      return {ping: orden[Math.floor(orden.length / 2)], jitter: jitter / (tiempos.length - 1)};
+    });
+  }
+
+  // Una petición de descarga que va sumando los bytes según llegan, no al
+  // final: así la aguja se mueve también dentro de cada petición.
+  function peticionDescarga(url) {
+    return function (tamano, sumar) {
+      const controlador = new AbortController();
+      const promesa = fetch(url + '?bytes=' + tamano, {
+        cache: 'no-store', credentials: 'same-origin', signal: controlador.signal
+      }).then(function (r) {
+        if (!r.ok) throw new Error('HTTP ' + r.status);
+        const lector = r.body.getReader();
+        const leer = function () {
+          return lector.read().then(function (parte) {
+            if (parte.done) return null;
+            sumar(parte.value.byteLength);
+            return leer();
+          });
+        };
+        return leer();
+      });
+      return {promesa: promesa, cancelar: function () { controlador.abort(); }};
+    };
+  }
+
+  // XMLHttpRequest y no fetch: fetch no informa del progreso de lo que se
+  // envía, y sin eso la subida solo se vería a saltos de una petición entera.
+  function peticionSubida(url, cuerpo) {
+    return function (tamano, sumar) {
+      const xhr = new XMLHttpRequest();
+      let contados = 0;
+      const promesa = new Promise(function (resolver, rechazar) {
+        xhr.open('POST', url, true);
+        xhr.setRequestHeader('Content-Type', 'application/octet-stream');
+        xhr.setRequestHeader('X-CSRFToken', tokenCsrf());
+        xhr.upload.onprogress = function (e) {
+          sumar(e.loaded - contados);
+          contados = e.loaded;
+        };
+        xhr.onload = function () {
+          if (xhr.status < 200 || xhr.status >= 300) {
+            rechazar(new Error('HTTP ' + xhr.status));
+            return;
+          }
+          sumar(tamano - contados);
+          contados = tamano;
+          resolver();
+        };
+        xhr.onerror = function () { rechazar(new Error('Error de red')); };
+        xhr.onabort = function () { rechazar(errorCancelada()); };
+        xhr.send(cuerpo.subarray(0, tamano));
+      });
+      return {promesa: promesa, cancelar: function () { xhr.abort(); }};
+    };
+  }
+
+  // Encadena peticiones durante SEGUNDOS_FASE, ajustando el tamaño de cada una
+  // a la velocidad de la anterior. Cada INTERVALO_MUESTREO_MS informa de la
+  // velocidad del último segundo; al acabar resuelve con la media desde el
+  // fin del calentamiento.
+  function medirFase(lanzar, maximo, senal, alProgreso) {
+    return new Promise(function (resolver, rechazar) {
+      const inicio = performance.now();
+      const fin = inicio + SEGUNDOS_FASE * 1000;
+      const muestras = [{t: inicio, bytes: 0}];
+      let total = 0;
+      let tamano = Math.min(BYTES_PRIMERA_PETICION, maximo);
+      let base = null;
+      let enCurso = null;
+      let terminada = false;
+
+      const sumar = function (n) { total += n; };
+
+      const acabar = function (error) {
+        if (terminada) return;
+        terminada = true;
+        clearInterval(reloj);
+        senal.removeEventListener('abort', alCancelar);
+        if (enCurso) enCurso.cancelar();
+        if (error) {
+          rechazar(error);
+          return;
+        }
+        const desde = base || {t: inicio, bytes: 0};
+        resolver(mbpsDe(total - desde.bytes, (performance.now() - desde.t) / 1000));
+      };
+      const alCancelar = function () { acabar(errorCancelada()); };
+
+      const muestrear = function () {
+        const ahora = performance.now();
+        muestras.push({t: ahora, bytes: total});
+        // Se deja como primera la muestra más reciente con al menos un
+        // segundo de antigüedad: la lectura es la del último segundo.
+        while (muestras.length > 2 && ahora - muestras[1].t >= VENTANA_LECTURA_MS) muestras.shift();
+        if (!base && ahora - inicio >= SEGUNDOS_CALENTAMIENTO * 1000) base = {t: ahora, bytes: total};
+        const lectura = mbpsDe(total - muestras[0].bytes, (ahora - muestras[0].t) / 1000);
+        alProgreso(lectura, Math.min(1, (ahora - inicio) / (fin - inicio)));
+        if (ahora >= fin) acabar();
+      };
+      const reloj = setInterval(muestrear, INTERVALO_MUESTREO_MS);
+      senal.addEventListener('abort', alCancelar);
+
+      const siguiente = function () {
+        if (terminada) return;
+        const t0 = performance.now();
+        const antes = total;
+        enCurso = lanzar(tamano, sumar);
+        enCurso.promesa.then(function () {
+          const porSegundo = (total - antes) / Math.max((performance.now() - t0) / 1000, 0.001);
+          tamano = Math.round(Math.max(BYTES_PETICION_MINIMA,
+            Math.min(maximo, porSegundo * SEGUNDOS_POR_PETICION)));
+          siguiente();
+        }, function (error) { acabar(error); });
+      };
+      siguiente();
+    });
+  }
+
+  function iniciarPruebaVelocidad(barra, alTerminar) {
+    const overlay = document.getElementById('speed-overlay');
+    if (!overlay) return null;
+    const gauge = document.getElementById('speed-gauge');
+    const arco = document.getElementById('speed-arc');
+    const valor = document.getElementById('speed-valor');
+    const unidad = document.getElementById('speed-unidad');
+    const fase = document.getElementById('speed-fase');
+    const progreso = document.getElementById('speed-progreso');
+    const celdaPing = document.getElementById('speed-ping');
+    const celdaJitter = document.getElementById('speed-jitter');
+    const celdaBajada = document.getElementById('speed-bajada');
+    const celdaSubida = document.getElementById('speed-subida');
+    const repetir = document.getElementById('speed-repetir');
+    let controlador = null;
+
+    const pintar = function (nombreFase, texto, numero, textoUnidad, fraccionAguja, avance) {
+      gauge.className = 'speed-gauge' + (nombreFase ? ' fase-' + nombreFase : '');
+      fase.textContent = texto;
+      valor.textContent = numero;
+      unidad.textContent = textoUnidad;
+      arco.setAttribute('stroke-dashoffset', String(100 - fraccionAguja * 100));
+      // Con el extremo redondeado, un arco de longitud cero aún pinta un punto
+      // al final de la escala, como si marcase 1000.
+      arco.style.visibility = fraccionAguja > 0 ? 'visible' : 'hidden';
+      progreso.style.width = (avance * 100).toFixed(1) + '%';
+    };
+
+    // Lo que puede subir este cliente lo dice el servidor según el límite de
+    // subida y su IP; si no contesta se usa un tope prudente.
+    const leerLimites = function (senal) {
+      return fetch(barra.dataset.estadoUrl, {cache: 'no-store', credentials: 'same-origin', signal: senal})
+        .then(function (r) { return r.ok ? r.json() : null; })
+        .catch(function (e) { if (e.name === 'AbortError') throw errorCancelada(); return null; });
+    };
+
+    const empezar = function () {
+      if (controlador) controlador.abort();
+      const propio = new AbortController();
+      controlador = propio;
+      const senal = propio.signal;
+      const resultado = {};
+      repetir.disabled = true;
+      celdaPing.textContent = celdaJitter.textContent = '--';
+      celdaBajada.textContent = celdaSubida.textContent = '--';
+      pintar('', 'Preparando…', '--', 'Mbps', 0, 0);
+
+      leerLimites(senal)
+        .then(function (limites) {
+          resultado.maxBajada = limites ? limites.maxDescargaBytes : 8 * 1024 * 1024;
+          resultado.maxSubida = limites ? limites.maxSubidaBytes : 8 * 1024 * 1024;
+          return medirPing(barra.dataset.pingUrl, senal, function (ms, avance) {
+            pintar('', 'Midiendo latencia…', Math.round(ms), 'ms', 0, avance);
+          });
+        })
+        .then(function (r) {
+          celdaPing.textContent = Math.round(r.ping) + ' ms';
+          celdaJitter.textContent = r.jitter.toFixed(1) + ' ms';
+          return medirFase(peticionDescarga(barra.dataset.descargaUrl), resultado.maxBajada, senal,
+            function (mbps, avance) {
+              pintar('bajada', 'Midiendo descarga…', textoMbps(mbps), 'Mbps', fraccionEscala(mbps), avance);
+            });
+        })
+        .then(function (mbps) {
+          resultado.bajada = textoMbps(mbps) + ' Mbps';
+          celdaBajada.textContent = resultado.bajada;
+          // Se reserva una vez y cada petición envía un trozo: crear un buffer
+          // nuevo por petición generaría basura de decenas de MB por segundo.
+          const cuerpo = new Uint8Array(resultado.maxSubida);
+          return medirFase(peticionSubida(barra.dataset.subidaUrl, cuerpo), resultado.maxSubida, senal,
+            function (mbps, avance) {
+              pintar('subida', 'Midiendo subida…', textoMbps(mbps), 'Mbps', fraccionEscala(mbps), avance);
+            });
+        })
+        .then(function (mbps) {
+          resultado.subida = textoMbps(mbps) + ' Mbps';
+          celdaSubida.textContent = resultado.subida;
+          pintar('', 'Prueba terminada', 'Listo', '', 0, 1);
+          alTerminar({bajada: resultado.bajada, subida: resultado.subida});
+        })
+        .catch(function (error) {
+          if (error && (error.cancelada || error.name === 'AbortError')) return;
+          pintar('', 'La prueba ha fallado: ' + (error && error.message ? error.message : 'error'),
+            '--', '', 0, 0);
+        })
+        .finally(function () {
+          if (controlador === propio) {
+            controlador = null;
+            repetir.disabled = false;
+          }
+        });
+    };
+
+    // Cerrar el modal corta la prueba: si no, seguiría moviendo megas de
+    // fondo sin que nadie la mire.
+    overlay.addEventListener('modal-cerrado', function () {
+      if (controlador) controlador.abort();
+    });
+    repetir.addEventListener('click', empezar);
+
+    return {
+      abrir: function () {
+        openModal('speed-overlay');
+        if (!controlador) empezar();
+      }
+    };
+  }
+
+  function iniciarBarraRed(barra) {
+    const ping = document.getElementById('net-ping');
+    const bajada = document.getElementById('net-down');
+    const subida = document.getElementById('net-up');
+    const uptime = document.getElementById('net-uptime');
+    const disco = document.getElementById('net-disco');
+    const boton = document.getElementById('net-medir');
+    const punto = document.getElementById('estado-dot');
+
+    const actualizarPing = function () {
+      medirLatencia(barra.dataset.pingUrl)
+        .then(function (ms) {
+          ping.textContent = Math.round(ms) + ' ms';
+          if (punto) punto.className = 'dot dot-ok';
+        })
+        .catch(function () {
+          ping.textContent = 'sin conexión';
+          if (punto) punto.className = 'dot dot-error';
+        });
+    };
+    actualizarPing();
+    setInterval(actualizarPing, 60000);
+
+    if (!barra.dataset.estadoUrl) return;
+
+    const actualizarEstado = function () {
+      fetch(barra.dataset.estadoUrl, {cache: 'no-store', credentials: 'same-origin'})
+        .then(function (r) { return r.json(); })
+        .then(function (d) {
+          uptime.textContent = d.enMarcha;
+          disco.textContent = d.discoLibre || 'desconocido';
+        })
+        .catch(function () { /* La barra se queda en "--": no merece aviso. */ });
+    };
+    actualizarEstado();
+    setInterval(actualizarEstado, 60000);
+
+    try {
+      const guardado = JSON.parse(sessionStorage.getItem(CLAVE_VELOCIDAD) || 'null');
+      if (guardado) {
+        bajada.textContent = guardado.bajada;
+        subida.textContent = guardado.subida;
+      }
+    } catch (e) { /* sessionStorage bloqueado o JSON viejo: se mide de nuevo. */ }
+
+    const prueba = iniciarPruebaVelocidad(barra, function (r) {
+      bajada.textContent = r.bajada;
+      subida.textContent = r.subida;
+      try {
+        sessionStorage.setItem(CLAVE_VELOCIDAD, JSON.stringify(r));
+      } catch (e) { /* Sin almacenamiento solo se pierde el recuerdo. */ }
+    });
+    if (prueba) boton.addEventListener('click', prueba.abrir);
+  }
+
+  // ── Tooltips ───────────────────────────────────────────────────────────────
+  // El tooltip nativo del atributo title no admite CSS: sale con el estilo del
+  // sistema operativo, tarda casi un segundo y desentona con el tema oscuro.
+  // Se sustituye por uno propio que sigue leyendo el mismo title, así las
+  // plantillas no cambian. Va con position: fixed y colgado del body porque
+  // las filas de la tabla viven dentro de un contenedor con scroll que
+  // recortaría un ::after posicionado dentro del botón.
+  const TOOLTIP_RETARDO_MS = 250;
+  const TOOLTIP_SEPARACION_PX = 8;
+  const TOOLTIP_MARGEN_PX = 6;
+
+  function crearGestorTooltips() {
+    const tooltip = document.createElement('div');
+    tooltip.className = 'tooltip';
+    tooltip.setAttribute('role', 'tooltip');
+    tooltip.setAttribute('aria-hidden', 'true');
+    document.body.appendChild(tooltip);
+
+    let ancla = null;
+    let temporizador = null;
+
+    function colocar() {
+      const caja = ancla.getBoundingClientRect();
+      const ancho = tooltip.offsetWidth;
+      const alto = tooltip.offsetHeight;
+      const centro = caja.left + caja.width / 2;
+
+      // Arriba por defecto; abajo si no cabe (primera fila pegada al borde).
+      let top = caja.top - alto - TOOLTIP_SEPARACION_PX;
+      let lado = 'arriba';
+      if (top < TOOLTIP_MARGEN_PX) {
+        top = caja.bottom + TOOLTIP_SEPARACION_PX;
+        lado = 'abajo';
+      }
+      const maxLeft = window.innerWidth - ancho - TOOLTIP_MARGEN_PX;
+      const left = Math.max(TOOLTIP_MARGEN_PX, Math.min(centro - ancho / 2, maxLeft));
+
+      tooltip.dataset.lado = lado;
+      tooltip.style.top = Math.round(top) + 'px';
+      tooltip.style.left = Math.round(left) + 'px';
+      // La flecha apunta al centro del botón aunque el globo se haya
+      // desplazado para no salirse de la ventana.
+      tooltip.style.setProperty('--flecha-x', Math.round(centro - left) + 'px');
+    }
+
+    function mostrar(elemento) {
+      const texto = elemento.getAttribute('title');
+      if (!texto) return;
+      // El title se aparta mientras el globo está abierto: si sigue puesto,
+      // el navegador pinta su propio tooltip encima del nuestro.
+      elemento.dataset.tooltip = texto;
+      elemento.removeAttribute('title');
+      ancla = elemento;
+      tooltip.textContent = texto;
+      colocar();
+      tooltip.classList.add('visible');
+    }
+
+    function ocultar() {
+      clearTimeout(temporizador);
+      temporizador = null;
+      if (!ancla) return;
+      ancla.setAttribute('title', ancla.dataset.tooltip);
+      delete ancla.dataset.tooltip;
+      ancla = null;
+      tooltip.classList.remove('visible');
+    }
+
+    function programar(elemento) {
+      if (elemento === ancla) return;
+      // Si ya había uno abierto se pasa al siguiente sin esperar: recorrer la
+      // fila de iconos con el ratón no debe hacer parpadear el globo.
+      const yaAbierto = ancla !== null;
+      ocultar();
+      if (yaAbierto) {
+        mostrar(elemento);
+      } else {
+        temporizador = setTimeout(function () { mostrar(elemento); }, TOOLTIP_RETARDO_MS);
+      }
+    }
+
+    return { programar: programar, ocultar: ocultar };
+  }
+
+  function iniciarTooltips() {
+    const gestor = crearGestorTooltips();
+
+    // pointerover y no mouseover: en táctil el toque emula un hover que
+    // dejaría el globo abierto sin forma de quitarlo.
+    document.addEventListener('pointerover', function (e) {
+      if (e.pointerType !== 'mouse') return;
+      const elemento = e.target.closest('[title]');
+      if (elemento) gestor.programar(elemento);
+    });
+    document.addEventListener('pointerout', function (e) {
+      if (e.pointerType !== 'mouse') return;
+      const desde = e.target.closest('[title], [data-tooltip]');
+      // Pasar del botón a su propio icono SVG también dispara pointerout.
+      if (desde && e.relatedTarget && desde.contains(e.relatedTarget)) return;
+      gestor.ocultar();
+    });
+    // Con teclado solo se muestra cuando el foco es visible, no tras un clic.
+    document.addEventListener('focusin', function (e) {
+      const elemento = e.target.closest('[title]');
+      if (elemento && elemento.matches(':focus-visible')) gestor.programar(elemento);
+    });
+    document.addEventListener('focusout', gestor.ocultar);
+    document.addEventListener('pointerdown', gestor.ocultar);
+    document.addEventListener('keydown', function (e) {
+      if (e.key === 'Escape') gestor.ocultar();
+    });
+    // En captura para enterarse también del scroll del contenedor de la tabla.
+    window.addEventListener('scroll', gestor.ocultar, true);
+    window.addEventListener('resize', gestor.ocultar);
+  }
+
   // ── Enganches ──────────────────────────────────────────────────────────────
+  // ── Vista de archivos: lista o bloques ─────────────────────────────────────
+  // La elección se guarda en el navegador y no en el servidor: es una
+  // preferencia de pantalla, y un mismo usuario puede querer bloques en el
+  // móvil y lista en el escritorio.
+  const CLAVE_VISTA = 'vistaArchivos';
+  const VISTAS_VALIDAS = ['lista', 'bloques'];
+
+  function leerVistaGuardada() {
+    try {
+      const vista = window.localStorage.getItem(CLAVE_VISTA);
+      return VISTAS_VALIDAS.indexOf(vista) !== -1 ? vista : 'lista';
+    } catch (err) {
+      // Navegación privada o almacenamiento bloqueado: se usa la vista por
+      // defecto, que es la que ya viene pintada.
+      return 'lista';
+    }
+  }
+
+  function aplicarVista(vista) {
+    const contenedor = document.getElementById('files-view');
+    if (!contenedor || VISTAS_VALIDAS.indexOf(vista) === -1) return;
+    contenedor.dataset.vista = vista;
+    document.querySelectorAll('[data-action="vista"]').forEach(function (boton) {
+      boton.setAttribute('aria-pressed', boton.dataset.vista === vista ? 'true' : 'false');
+    });
+  }
+
+  function cambiarVista(vista) {
+    aplicarVista(vista);
+    try {
+      window.localStorage.setItem(CLAVE_VISTA, vista);
+    } catch (err) {
+      // Sin almacenamiento la vista cambia igual; solo no se recuerda.
+    }
+  }
+
+  // ── HTTPS: ¿se fía este aparato del certificado? ───────────────────────────
+  // Solo el navegador del propio aparato puede contestarlo: el servidor no sabe
+  // qué CA tiene instalada cada móvil. Se abre una conexión cifrada al puerto
+  // HTTPS; si el navegador no se fía del certificado, el fetch falla igual que
+  // fallaría al navegar. 'no-cors' porque no hace falta leer la respuesta: que
+  // la conexión TLS se complete ya es la prueba.
+  function comprobarAparato(caja) {
+    const resultado = caja.querySelector('[data-resultado]');
+    const controlador = new AbortController();
+    // Sin tope, un puerto filtrado por un firewall dejaría el mensaje de
+    // "comprobando" para siempre.
+    const temporizador = setTimeout(function () { controlador.abort(); }, 8000);
+    const pintar = function (ok, texto) {
+      resultado.className = 'flash ' + (ok ? 'flash-success' : 'flash-error');
+      resultado.textContent = texto;
+    };
+    fetch(caja.dataset.url, {mode: 'no-cors', cache: 'no-store', signal: controlador.signal})
+      .then(function () {
+        pintar(true, 'Este aparato se fía del certificado: la conexión cifrada se ha completado sin avisos.');
+      })
+      .catch(function () {
+        pintar(false, 'Este aparato todavía no se fía del certificado, o el puerto HTTPS no llega ' +
+          '(firewall). Instala la CA y vuelve a comprobar.');
+      })
+      .finally(function () { clearTimeout(temporizador); });
+  }
+
   document.addEventListener('DOMContentLoaded', function () {
     // Un flash recién renderizado se muestra solo.
     if (document.getElementById('flash-overlay')) openModal('flash-overlay');
+
+    aplicarVista(leerVistaGuardada());
 
     // Delegación en el documento: los botones de las filas de la tabla se
     // pintan en bucle, y así no hace falta un listener por fila.
@@ -224,6 +1083,10 @@
         copyWget();
       } else if (accion === 'props') {
         openProps(target.dataset);
+      } else if (accion === 'exif') {
+        openExif(target.dataset.fileId, target.dataset.name);
+      } else if (accion === 'vista') {
+        cambiarVista(target.dataset.vista);
       }
     });
 
@@ -241,6 +1104,9 @@
       });
     });
 
+    const exifFiltro = document.getElementById('exif-filtro');
+    if (exifFiltro) exifFiltro.addEventListener('input', filtrarExif);
+
     // Confirmaciones de formulario (borrar, resetear contraseña…).
     document.querySelectorAll('form[data-confirm]').forEach(function (form) {
       form.addEventListener('submit', function (e) {
@@ -256,17 +1122,7 @@
 
     // Nombres de los ficheros elegidos.
     const fileInput = document.getElementById('file-input');
-    if (fileInput) {
-      fileInput.addEventListener('change', function (e) {
-        const list = document.getElementById('file-list');
-        list.innerHTML = '';
-        Array.from(e.target.files).forEach(function (file) {
-          const li = document.createElement('li');
-          li.textContent = file.name + ' (' + formatBytes(file.size) + ')';
-          list.appendChild(li);
-        });
-      });
-    }
+    if (fileInput) prepararSelectorArchivos(fileInput);
 
     // Interruptores de Ajustes: el texto de al lado se pinta en el servidor,
     // así que sin esto seguiría diciendo "Desactivado" con el interruptor ya
@@ -323,7 +1179,21 @@
       });
     }
 
+    const filtros = document.getElementById('file-filters');
+    if (filtros) iniciarFiltros(filtros);
+
     const uploadForm = document.getElementById('upload-form');
     if (uploadForm) prepararSubida(uploadForm);
+
+    const comprobacion = document.getElementById('comprobacion-aparato');
+    if (comprobacion) comprobarAparato(comprobacion);
+
+    const reloj = document.getElementById('reloj');
+    if (reloj) iniciarReloj(reloj);
+
+    const barraRed = document.getElementById('netbar');
+    if (barraRed) iniciarBarraRed(barraRed);
+
+    iniciarTooltips();
   });
 })();

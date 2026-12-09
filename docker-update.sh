@@ -124,72 +124,30 @@ version_del_codigo() {
     sed -n 's/^__version__ = "\(.*\)"/\1/p' app.py | head -n 1
 }
 
-# Puerto: mismo criterio que la app. Manda .env (no versionado, sobrevive a los
-# pull); si no lo define, config.ini. Se resuelve en shell puro a propósito, sin
-# depender de que el host tenga python, igual que hace docker-up.sh.
-puerto_configurado() {
-    valor=""
-    if [ -f .env ]; then
-        valor=$(sed -n 's/^[[:space:]]*PORT[[:space:]]*=[[:space:]]*\([0-9][0-9]*\).*/\1/p' .env | head -n 1)
-    fi
-    if [ -z "$valor" ]; then
-        valor=$(awk -F= '
-            /^[[:space:]]*\[/ { section=$0; gsub(/[][ \t\r]/, "", section); next }
-            section == "server" {
-                key=$1; gsub(/[ \t\r]/, "", key)
-                if (key == "port") { val=$2; gsub(/[ \t\r]/, "", val); print val; exit }
-            }
-        ' config.ini 2>/dev/null)
-    fi
-    case "$valor" in
-        ''|*[!0-9]*) echo 8000 ;;
-        *) echo "$valor" ;;
-    esac
-}
+# La regla de qué puerto manda (.env, panel, config.ini) vive en un solo
+# sitio, compartido con docker-up.sh. Se carga después del pull (paso 5), del
+# fichero ya actualizado.
 
+# La sonda va al puerto HTTP de Caddy, que sirve SIEMPRE en claro: comprueba
+# el camino completo, proxy y aplicación, sin depender de si el HTTPS está
+# activo. Cada intento con su tope de tiempo: cuando lo que se comprueba es si
+# el servidor arrancó bien, lo último que se puede dar por hecho es que va a
+# contestar.
+#
 # El host puede no tener curl ni wget. Como último recurso se pregunta desde
-# dentro del propio contenedor, donde python siempre está: la imagen trae
-# healthcheck.py, que es exactamente la misma comprobación que hace Docker.
-#
-# Se prueban los dos esquemas porque cuál sirve depende de si el HTTPS está
-# activado, y ese estado puede cambiar justo en esta actualización. Sondear
-# solo http daría por muerta una versión que arrancó bien con TLS.
-#
-# El orden y el tope de tiempo NO son un detalle. Sondar https contra un
-# servidor que está sirviendo http se queda colgado para siempre: curl manda el
-# saludo TLS y espera respuesta; gunicorn recibe unos bytes binarios, no
-# encuentra el final de la línea de petición y sigue leyendo del socket a la
-# espera de más. Cada uno esperando al otro, y sin nadie que corte, porque el
-# servidor arranca con --timeout 0 justo para no cortar las subidas largas. El
-# bucle de espera de abajo se quedaba ahí parado, sin llegar nunca a los 90 s
-# ni a la vuelta atrás, y de paso dejaba clavado uno de los dos workers.
-#
-# Al revés no pasa: una petición en claro contra un servidor con TLS se rechaza
-# al instante. Por eso ahora http primero. Y aun así, cada sonda con su límite
-# de tiempo: cuando lo que se está comprobando es si el servidor arrancó bien,
-# lo último que se puede dar por hecho es que va a contestar.
-#
-# --insecure / --no-check-certificate: el certificado lo firma la CA local, que
-# el host no tiene instalada. Lo que se comprueba aquí es que la aplicación
-# responde, no a quién pertenece el certificado, y la conexión es a localhost.
+# dentro del contenedor de Caddy, que trae wget, por el mismo puerto.
 SONDA_TIMEOUT=5   # segundos como mucho por intento
 
 comprobar_salud() {
-    for esquema in http https; do
-        if command -v curl >/dev/null 2>&1; then
-            curl -fsS --insecure --connect-timeout 3 --max-time "$SONDA_TIMEOUT" \
-                "${esquema}://localhost:${PORT}/api/health" 2>/dev/null && return 0
-        elif command -v wget >/dev/null 2>&1; then
-            wget -qO- --no-check-certificate --tries=1 --timeout="$SONDA_TIMEOUT" \
-                "${esquema}://localhost:${PORT}/api/health" 2>/dev/null && return 0
-        else
-            # healthcheck.py ya prueba los dos esquemas por su cuenta, con 5 s
-            # por URL, así que se llama una vez y no una por esquema.
-            docker compose exec -T "$SERVICIO" python /app/healthcheck.py >/dev/null 2>&1 && return 0
-            return 1
-        fi
-    done
-    return 1
+    url="http://localhost:${PORT}/api/health"
+    if command -v curl >/dev/null 2>&1; then
+        curl -fsS --connect-timeout 3 --max-time "$SONDA_TIMEOUT" "$url" 2>/dev/null
+    elif command -v wget >/dev/null 2>&1; then
+        wget -qO- --tries=1 --timeout="$SONDA_TIMEOUT" "$url" 2>/dev/null
+    else
+        docker compose exec -T caddy wget -qO- -T "$SONDA_TIMEOUT" \
+            "http://127.0.0.1:${PORT}/api/health" 2>/dev/null
+    fi
 }
 
 # ── 1. Comprobaciones previas ─────────────────────────────────────────────────
@@ -289,6 +247,22 @@ sys.stdout.write(destino)
         fi
     fi
 
+    # La CA de Caddy (raíz e intermedia, con sus claves). Perderla obliga a
+    # instalar una CA nueva en todos los aparatos, y su volumen no es external
+    # (ver docker-compose.yml): esta copia es la red de seguridad.
+    if docker compose exec -T caddy test -d /data/caddy/pki/authorities/local 2>/dev/null; then
+        mkdir -p backups
+        # A un temporal primero: si la copia falla, la anterior sigue intacta.
+        rm -rf backups/caddy-pki.nueva
+        if docker compose cp "caddy:/data/caddy/pki/authorities/local" backups/caddy-pki.nueva >/dev/null 2>&1; then
+            rm -rf backups/caddy-pki
+            mv backups/caddy-pki.nueva backups/caddy-pki
+            chmod -R go-rwx backups/caddy-pki 2>/dev/null || true
+            echo "CA de Caddy copiada a backups/caddy-pki (incluye su clave privada:"
+            echo "  guárdala como guardarías una contraseña)."
+        fi
+    fi
+
     if [ -n "$RUTA_BACKUP" ]; then
         # También al host: si algún día el problema es el propio volumen, una
         # copia que vive dentro de él no sirve de nada.
@@ -324,12 +298,10 @@ else
     fi
 fi
 
-# ── 4. Puerto y versión para docker compose ───────────────────────────────────
-# PORT alimenta el mapeo host:contenedor de docker-compose.yml y APP_VERSION la
-# etiqueta de la imagen. Exportarlos aquí es lo que hace posible la vuelta atrás
-# del paso 7.
-PORT=$(puerto_configurado)
-export PORT
+# ── 4. Versión e IPs para docker compose ──────────────────────────────────────
+# APP_VERSION es la etiqueta de la imagen; exportarla aquí es lo que hace
+# posible la vuelta atrás del paso 7. Los puertos se resuelven en el paso 5,
+# después de construir: lo elegido en el panel se lee con la imagen nueva.
 export APP_VERSION="$VERSION_NUEVA"
 
 # Las IPs de este servidor en la LAN, para que el certificado HTTPS pueda
@@ -351,6 +323,10 @@ docker volume create httpWebServer >/dev/null
 
 paso "Construyendo la imagen ${IMAGEN}:${VERSION_NUEVA}"
 docker compose build
+
+. ./docker-puertos.sh
+resolver_puertos "${IMAGEN}:${VERSION_NUEVA}"
+echo "Puertos: HTTP ${PORT}, HTTPS ${HTTPS_PORT}."
 
 paso "Levantando"
 docker compose up -d
@@ -380,12 +356,13 @@ printf '\n'
 if [ "$sano" -eq 1 ]; then
     paso "Actualización correcta"
     comprobar_salud || true
-    if docker compose exec -T "$SERVICIO" test -f /data/tls/enabled 2>/dev/null; then
-        ESQUEMA="https"
+    if json_https_activo "$ESTADO_TLS"; then
+        printf '\n\nVersión %s en marcha: HTTP en el puerto %s y HTTPS en el %s.\n' \
+            "$VERSION_NUEVA" "$PORT" "$HTTPS_PORT"
     else
-        ESQUEMA="http"
+        printf '\n\nVersión %s en marcha en el puerto %s (HTTP; el HTTPS se activa en /admin/https).\n' \
+            "$VERSION_NUEVA" "$PORT"
     fi
-    printf '\n\nVersión %s en marcha en el puerto %s (%s).\n' "$VERSION_NUEVA" "$PORT" "$ESQUEMA"
     if [ "$VERSION_NUEVA" != "$VERSION_ANTERIOR" ] && [ "$VERSION_ANTERIOR" != "desconocida" ]; then
         printf 'Si aparece algún problema más tarde:  APP_VERSION=%s docker compose up -d --no-build\n' \
             "$VERSION_ANTERIOR"

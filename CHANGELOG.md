@@ -6,6 +6,71 @@ y el versionado es [semántico](https://semver.org/lang/es/).
 `docker-update.sh` imprime la sección de la versión nueva al actualizar, así
 que el primer bloque `## [...]` de este fichero es lo que verá quien despliegue.
 
+## [2.0.0] - 2026-12-09
+
+### Cambiado
+- **El HTTPS lo pone ahora un Caddy propio del proyecto**, en su propio
+  contenedor, igual que en WebsTools y PorfolioManager. La aplicación lo
+  reconfigura en caliente por su API de admin, que no sale de la red de Docker:
+  **activar o desactivar el HTTPS ya no necesita reiniciar nada**, y Caddy
+  renueva el certificado solo.
+- **Dos puertos**: HTTP en el **7080** (siempre en claro, también con el HTTPS
+  activo, como acceso de rescate) y HTTPS en el **7433**. Son los nuevos
+  valores de fábrica; una instalación que ya tenga `PORT` en `.env` conserva
+  su puerto.
+- La aplicación ya no publica ningún puerto: se llega a ella solo a través de
+  Caddy.
+- Las cookies de sesión llevan `Secure` y un nombre propio cuando la petición
+  llega por HTTPS, y no por HTTP, para que el login funcione por los dos
+  puertos a la vez. Con el Caddy propio no se envía HSTS (inutilizaría el
+  puerto en claro); con `BEHIND_PROXY=true` todo sigue como antes.
+- **Acciones de la lista de archivos más compactas**: *Descargar* sigue con
+  texto y el resto (comando, vista previa, propiedades, metadatos, permisos,
+  quitar metadatos y eliminar) pasan a botones de icono con su nombre al pasar
+  el ratón. *Eliminar* queda separado y en rojo solo al pasar por encima, y
+  los iconos caen en la misma columna en todas las filas. Se corrige además el
+  desalineado entre los botones que eran enlaces y los que eran formularios.
+
+### Añadido
+- **Prueba de velocidad tipo medidor**, en una ventana: latencia y jitter,
+  10 s de descarga y 10 s de subida entre el navegador y el servidor, con
+  indicador en vivo. Sustituye a la medida rápida del pie, que con una sola
+  petición corta daba cifras absurdas (3 Mbps de descarga en local). Las
+  peticiones correctas de la prueba ya no se escriben en el log de acceso.
+- **Ver metadatos con ExifTool**: botón *Metadatos* en cada archivo que abre
+  sus etiquetas agrupadas (EXIF, GPS, XMP, QuickTime, PDF...) con un filtro.
+  Lo ve quien puede descargar el archivo. No se muestran los datos del sistema
+  de ficheros del servidor (ruta, nombre interno, permisos). La imagen Docker
+  incluye exiftool; fuera de Docker el botón solo aparece si está instalado
+  (`EXIFTOOL_PATH`). Las mismas etiquetas salen también en *Propiedades*, que
+  avisa si falta exiftool en vez de quedarse vacío.
+- **Panel *Administración → HTTPS***: emitir el certificado sin encender nada,
+  descargar la CA con instrucciones por sistema y su huella SHA-256,
+  **comprobar desde cada aparato** si se fía del certificado, activar,
+  desactivar y reemitir al cambiar la IP sin reinstalar la CA.
+- **Diagnóstico paso a paso**: proxy, certificado, CA, handshake real nombre a
+  nombre, que el puerto HTTPS lleve a la aplicación, dirección no cubierta y
+  puertos pendientes de publicar.
+- **Elegir los puertos HTTP y HTTPS desde el panel.** Se aplican con
+  `./docker-up.sh`; los fijados en `.env` salen bloqueados.
+- `docker-update.sh` copia la CA de Caddy a `backups/caddy-pki`.
+- CI: un job que valida el Caddyfile y prueba el ciclo completo (emitir,
+  comprobar, activar, desactivar) contra un Caddy de verdad.
+
+### Eliminado
+- El HTTPS servido por gunicorn con la CA generada por la aplicación, y el
+  interruptor de HTTPS de *Ajustes* (ahora enlaza al panel).
+
+### Al actualizar desde la 1.x
+- Si tenías el HTTPS activo, el servidor vuelve a **HTTP por el mismo puerto**
+  y hay que **instalar la CA nueva** en los aparatos: emite el certificado en
+  *Administración → HTTPS* y sigue los pasos. La CA anterior no se puede
+  reutilizar en Caddy (se creó sin permitir una CA intermedia). Sus ficheros
+  de `/data/tls` no se borran.
+- Abre el puerto HTTPS en el firewall del servidor:
+  `sudo ufw allow 7433/tcp`.
+- No uses `docker compose down -v`: borraría el volumen de Caddy con la CA.
+
 ## [1.3.0] - 2026-10-08
 
 ### Añadido

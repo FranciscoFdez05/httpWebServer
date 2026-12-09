@@ -35,14 +35,14 @@ jobs:
 
       - name: Sintaxis de los scripts de shell
         run: |
-          for f in docker-up.sh docker-update.sh; do
+          for f in docker-up.sh docker-update.sh docker-puertos.sh docker-entrypoint.sh; do
             sh -n "$f" && echo "OK $f"
           done
 
       - name: shellcheck
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq shellcheck
-          shellcheck --severity=warning docker-up.sh docker-update.sh
+          shellcheck --severity=warning docker-up.sh docker-update.sh docker-puertos.sh docker-entrypoint.sh
 
       - name: Los scripts leen bien la versión
         run: |
@@ -56,7 +56,8 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Validar docker-compose.yml
-        run: APP_VERSION=ci PORT=8000 docker compose config >/dev/null
+        # env_file exige que .env exista; el contenido da igual para validar.
+        run: touch .env && APP_VERSION=ci docker compose config >/dev/null
 
       - name: Construir la imagen
         run: docker build -t httpwebserver:ci .
@@ -65,11 +66,11 @@ jobs:
         run: |
           # El mismo contrato que comprueba docker-update.sh: si esto falla,
           # una actualización en el servidor haría rollback.
-          docker run -d --name prueba -p 8000:8000 \
+          docker run -d --name prueba -p 7080:7080 \
             -e SECRET_KEY=clave-de-ci-suficientemente-larga \
-            -e PORT=8000 httpwebserver:ci
+            -e PORT=7080 httpwebserver:ci
           for i in $(seq 1 60); do
-            if curl -fsS http://localhost:8000/api/health; then
+            if curl -fsS http://localhost:7080/api/health; then
               echo; echo "La aplicación responde."; exit 0
             fi
             sleep 1
@@ -81,3 +82,50 @@ jobs:
       - name: Log del contenedor
         if: always()
         run: docker logs prueba || true
+
+  caddy:
+    # El HTTPS contra un Caddy de verdad, con la misma imagen fijada en
+    # docker-compose.yml: que acepta el Caddyfile de arranque y los que genera
+    # tls.py, y que emitir, activar y desactivar hacen lo que dicen. El resto
+    # de tests sustituyen su API de admin; este lo comprueba de verdad.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Instalar dependencias
+        run: pip install -r requirements-dev.txt
+
+      - name: Imagen de Caddy del compose
+        run: |
+          imagen=$(grep -o 'caddy:[0-9.]*-alpine@sha256:[0-9a-f]*' docker-compose.yml | head -n 1)
+          test -n "$imagen" || { echo "No se encontró la imagen de Caddy en docker-compose.yml"; exit 1; }
+          echo "IMAGEN_CADDY=$imagen" >> "$GITHUB_ENV"
+
+      - name: Validar el Caddyfile de arranque
+        run: |
+          docker run --rm -e PORT=7080 -v "$PWD/Caddyfile:/etc/caddy/Caddyfile:ro" \
+            "$IMAGEN_CADDY" caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
+
+      - name: Levantar Caddy
+        run: |
+          docker run -d --name caddy --network host "$IMAGEN_CADDY" caddy run
+          for i in $(seq 1 30); do
+            curl -fsS http://127.0.0.1:2019/config/ >/dev/null 2>&1 && exit 0
+            sleep 1
+          done
+          docker logs caddy
+          exit 1
+
+      - name: Ciclo completo del HTTPS
+        env:
+          CADDY_PRUEBAS_ADMIN: http://127.0.0.1:2019
+        run: python -m pytest -q tests/test_tls_caddy_real.py
+
+      - name: Log de Caddy
+        if: failure()
+        run: docker logs caddy

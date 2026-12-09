@@ -56,6 +56,11 @@ AJUSTES_POR_TEST = (
     "MAX_UPLOAD_MB", "USER_QUOTA_MB", "MIN_FREE_DISK_MB", "LAN_SIN_LIMITE",
     "LOGIN_MAX_ATTEMPTS", "LOGIN_WINDOW_MINUTES",
     "MIN_PASSWORD_LENGTH", "BEHIND_PROXY", "SECURE_COOKIES",
+    # Los del HTTPS con Caddy: un test que los fija no puede contaminar al
+    # siguiente (con CADDY_ADMIN_URL, por ejemplo, cambia la política de
+    # cookies y se activa ProxyFix).
+    "CADDY_ADMIN_URL", "CADDY_UPSTREAM_HOST", "HTTPS_PORT",
+    "PUERTOS_DE_ENV", "HOST_LAN_IPS", "HTTPS_ENABLED",
 )
 
 

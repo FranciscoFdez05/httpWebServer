@@ -12,6 +12,8 @@ pytest.ini
 requirements-dev.txt
 docker-up.sh
 docker-update.sh
+docker-puertos.sh
+Caddyfile
 CHANGELOG.md
 README.md
 LICENSE

@@ -1,21 +1,21 @@
-{% extends "base.html" %}
+{% extends "panel.html" %}
 {% block title %}Ajustes{% endblock %}
-{% block content %}
+{% block panel_content %}
   <div class="settings">
-    <div class="settings-head">
-      <h1>Ajustes</h1>
-      <p class="hint">
-        Se guardan en el servidor y se aplican al momento, sin reiniciar. La única
-        excepción es el HTTPS, que se activa al arrancar.
-      </p>
-    </div>
+    <h1 class="panel-title">Sistema</h1>
 
     {# ── HTTPS ────────────────────────────────────────────────────────── #}
     <section class="card">
       <div class="card-head">
-        <h2><span aria-hidden="true">🔒</span> HTTPS</h2>
+        <div class="card-title">
+          <span class="card-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg></span>
+          <div>
+            <h2>HTTPS</h2>
+            <p class="card-desc">El cifrado de la conexión lo gestiona Caddy, desde su propio panel.</p>
+          </div>
+        </div>
         {% if https_activo %}
-          <span class="badge badge-public">Activado</span>
+          <span class="badge badge-public">Activo</span>
         {% else %}
           <span class="badge badge-private">Desactivado</span>
         {% endif %}
@@ -26,46 +26,15 @@
             <dt>Conexión actual</dt>
             <dd>{{ 'Cifrada (https)' if https_en_uso else 'Sin cifrar (http)' }}</dd>
           </div>
-          {% if https_activo and not https_en_uso %}
-            <div>
-              <dt>Pendiente</dt>
-              <dd>Reiniciar el servidor para que empiece a usarlo</dd>
-            </div>
-          {% endif %}
         </dl>
-
-        {% if not https_activo %}
-          <p class="hint">
-            Ahora mismo la contraseña y la sesión viajan en claro por la red.
-            Activarlo crea un certificado propio para la red local y te lo da para
-            instalarlo en el PC y en el móvil. El servidor sigue por HTTP hasta que
-            lo reinicies, así que tienes tiempo de instalarlo antes.
-          </p>
-          <form method="post">
-            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-            <input type="hidden" name="accion" value="activar_https">
-            <label class="form-row">
-              <span>Direcciones por las que se entra a este servidor</span>
-              <input type="text" name="nombres_https" value="{{ nombres_sugeridos }}">
-            </label>
-            <p class="hint">
-              Separadas por espacios: la IP del servidor, su nombre de red, y
-              cualquier otra por la que entres.
-            </p>
-            <div class="card-actions">
-              <button type="submit" class="btn">Activar HTTPS y crear el certificado</button>
-            </div>
-          </form>
-        {% else %}
-          <div class="card-actions">
-            <a class="btn" href="{{ url_for('admin_https') }}">Certificados e instrucciones</a>
-            <form method="post" data-confirm="¿Desactivar el HTTPS? Habrá que reiniciar el servidor y volverá a ir por HTTP sin cifrar.">
-              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-              <input type="hidden" name="accion" value="desactivar_https">
-              <button type="submit" class="btn btn-danger">Desactivar HTTPS</button>
-            </form>
-          </div>
-        {% endif %}
+        <p class="hint">
+          El certificado, los puertos y las comprobaciones se gestionan en su propio
+          panel. Se aplica al momento, sin reiniciar, y el puerto HTTP sigue siempre
+          en claro como acceso de rescate.
+        </p>
+        <div class="card-actions">
+          <a class="btn" href="{{ url_for('admin_https') }}">Gestionar HTTPS y certificado</a>
+        </div>
       </div>
     </section>
 
@@ -77,7 +46,13 @@
       {% for grupo in grupos %}
         <section class="card">
           <div class="card-head">
-            <h2>{{ grupo }}</h2>
+            <div class="card-title">
+              <span class="card-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/></svg></span>
+              <div>
+                <h2>{{ grupo }}</h2>
+                <p class="card-desc">Se guardan en el servidor y se aplican al momento, sin reiniciar.</p>
+              </div>
+            </div>
           </div>
           <div class="card-body">
             {% for campo in campos if campo.grupo == grupo %}
@@ -137,7 +112,13 @@
 
     <section class="card card-danger">
       <div class="card-head">
-        <h2>Restablecer</h2>
+        <div class="card-title">
+          <span class="card-icon card-icon-danger" aria-hidden="true"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 4v6h6"/><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"/></svg></span>
+          <div>
+            <h2>Restablecer</h2>
+            <p class="card-desc">Vuelve a los valores de fábrica de <code>config.ini</code>.</p>
+          </div>
+        </div>
       </div>
       <div class="card-body">
         <p class="hint">
@@ -153,9 +134,5 @@
         </div>
       </div>
     </section>
-
-    <div class="settings-foot">
-      <a class="btn btn-ghost btn-small" href="{{ url_for('admin') }}">← Volver a Administración</a>
-    </div>
   </div>
 {% endblock %}

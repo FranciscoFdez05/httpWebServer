@@ -2,14 +2,100 @@
 {% block title %}Archivos{% endblock %}
 {% block container_class %}container-wide{% endblock %}
 {% block content %}
-  <h1>Archivos disponibles</h1>
+  {# Iconos de las acciones de cada archivo (trazos de 24x24). Se definen dentro
+     del bloque porque lo que queda fuera de los bloques en una plantilla hija
+     no llega a ellos. #}
+  {% set iconos = {
+    'descargar': 'M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3',
+    'comando': 'M4 17l6-6-6-6M12 19h8',
+    'vista': 'M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8zM12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z',
+    'propiedades': 'M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zM12 16v-4M12 8h.01',
+    'metadatos': 'M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82zM7 7h.01',
+    'permisos': 'M5 11h14a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2zM7 11V7a5 5 0 0 1 10 0v4',
+    'quitarMetadatos': 'M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82zM6 6l8 8',
+    'eliminar': 'M3 6h18M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6M10 11v6M14 11v6'
+  } %}
+  {% macro icono(trazo) -%}
+    <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor"
+         stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{ trazo }}"/></svg>
+  {%- endmacro %}
+  <div class="page-head">
+    <p class="page-sub">{{ files | length }} archivo{{ '' if files | length == 1 else 's' }}</p>
+    <div class="page-tools">
+    {% if files %}
+      {# Lista o bloques: lo aplica app.js y lo recuerda en este navegador. #}
+      <div class="vista-toggle" role="group" aria-label="Modo de vista">
+        <button type="button" class="vista-btn" data-action="vista" data-vista="bloques"
+                aria-pressed="false" title="Bloques" aria-label="Ver en bloques">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true">
+            <rect x="3" y="3" width="8" height="8" rx="1.5"/><rect x="13" y="3" width="8" height="8" rx="1.5"/>
+            <rect x="3" y="13" width="8" height="8" rx="1.5"/><rect x="13" y="13" width="8" height="8" rx="1.5"/>
+          </svg>
+        </button>
+        <button type="button" class="vista-btn" data-action="vista" data-vista="lista"
+                aria-pressed="true" title="Lista" aria-label="Ver en lista">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor"
+               stroke-width="2.2" stroke-linecap="round" aria-hidden="true">
+            <path d="M4 6h16M4 12h16M4 18h16"/>
+          </svg>
+        </button>
+      </div>
+    {% endif %}
+    {% if current_user.is_authenticated %}
+      <a class="btn" href="{{ url_for('upload') }}">
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor"
+             stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M17 8l-5-5-5 5M12 3v12"/>
+        </svg>
+        Subir archivo
+      </a>
+    {% endif %}
+    </div>
+  </div>
 
   {% if not current_user.is_authenticated %}
     <p class="hint">Estás viendo solo los archivos públicos. <a href="{{ url_for('login') }}">Inicia sesión</a> para ver tus archivos privados.</p>
   {% endif %}
 
   {% if files %}
-    <div class="table-wrap">
+    {# Filtrado en el navegador: la lista ya llega entera y filtrada por
+       permisos, así que buscar no necesita otra ida al servidor. #}
+    <div class="file-filters" id="file-filters" role="search">
+      <input type="search" id="filtro-nombre" class="filter-search"
+             placeholder="Buscar por nombre…" aria-label="Buscar por nombre" autocomplete="off">
+      <select id="filtro-tipo" aria-label="Tipo de archivo">
+        <option value="">Todos los tipos</option>
+        <option value="imagen">Imágenes</option>
+        <option value="video">Vídeo</option>
+        <option value="audio">Audio</option>
+        <option value="documento">Documentos</option>
+        <option value="comprimido">Comprimidos</option>
+        <option value="otro">Otros</option>
+      </select>
+      <select id="filtro-visibilidad" aria-label="Visibilidad">
+        <option value="">Toda visibilidad</option>
+        <option value="public">Público</option>
+        <option value="private">Privado</option>
+      </select>
+      <select id="filtro-uploader" aria-label="Subido por">
+        <option value="">Todos los usuarios</option>
+        {% for nombre in files | map(attribute='uploader_name') | unique | sort %}
+          <option value="{{ nombre }}">{{ nombre }}</option>
+        {% endfor %}
+      </select>
+      <select id="filtro-orden" aria-label="Ordenar">
+        <option value="fecha-desc">Más recientes</option>
+        <option value="fecha-asc">Más antiguos</option>
+        <option value="nombre-asc">Nombre A-Z</option>
+        <option value="nombre-desc">Nombre Z-A</option>
+        <option value="tamano-desc">Más grandes</option>
+        <option value="tamano-asc">Más pequeños</option>
+      </select>
+      <button type="button" class="btn btn-small btn-ghost" id="filtro-limpiar">Limpiar</button>
+      <span class="filter-count" id="filtro-cuenta" aria-live="polite"></span>
+    </div>
+
+    <div class="table-wrap files-view" id="files-view" data-vista="lista">
       <table class="file-table">
         <thead>
           <tr>
@@ -20,57 +106,89 @@
             <th></th>
           </tr>
         </thead>
-        <tbody>
+        <tbody id="file-rows">
           {% for f in files %}
-            <tr>
-              <td class="col-name">{{ f.original_name }}</td>
-              <td>{{ f.uploader_name }}</td>
-              <td>
+            <tr data-nombre="{{ f.original_name }}"
+                data-mime="{{ f.mime_type }}"
+                data-visibility="{{ f.visibility }}"
+                data-uploader="{{ f.uploader_name }}"
+                data-size="{{ f.size_bytes or 0 }}"
+                data-fecha="{{ f.uploaded_at }}">
+              <td class="col-name">
+                {# Etiqueta con la extensión: solo se ve en la vista de bloques. #}
+                <span class="file-ext" aria-hidden="true">{{ f.original_name.rsplit('.', 1)[-1][:4] if '.' in f.original_name else '?' }}</span>
+                <span class="file-name">{{ f.original_name }}</span>
+              </td>
+              <td class="col-by">{{ f.uploader_name }}</td>
+              <td class="col-vis">
                 {% if f.visibility == 'public' %}
                   <span class="badge badge-public">Público</span>
                 {% else %}
                   <span class="badge badge-private">Privado</span>
                 {% endif %}
               </td>
-              <td>{{ f.uploaded_at[:16].replace('T', ' ') }}</td>
+              <td class="col-date">{{ f.uploaded_at[:16].replace('T', ' ') }}</td>
               <td class="actions">
+                {% set puedeGestionar = current_user.is_authenticated and (current_user.is_admin or current_user.id == f.uploader_id) %}
                 <div class="actions-inner">
-                <a class="btn btn-small" href="{{ url_for('download', file_id=f.id) }}">Descargar</a>
-                <button type="button" class="btn btn-small"
+                <a class="btn btn-small" href="{{ url_for('download', file_id=f.id) }}">{{ icono(iconos.descargar) }}Descargar</a>
+                <button type="button" class="btn btn-icon"
                         data-action="wget"
                         data-name="{{ f.original_name }}"
                         data-public="{{ '1' if f.visibility == 'public' else '' }}"
-                        data-command='wget "{{ url_for('download', file_id=f.id, nombre=f.original_name, _external=True) }}"'>Comando</button>
+                        data-command='wget "{{ url_for('download', file_id=f.id, nombre=f.original_name, _external=True) }}"'
+                        title="Comando wget" aria-label="Comando wget">{{ icono(iconos.comando) }}</button>
+                {# Los botones que dependen del archivo dejan un hueco invisible
+                   cuando no aplican: así cada icono cae en la misma columna en
+                   todas las filas de la lista. #}
                 {% if is_previewable(f.mime_type) %}
-                  <button type="button" class="btn btn-small"
+                  <button type="button" class="btn btn-icon"
                           data-action="preview"
                           data-file-id="{{ f.id }}"
                           data-mime="{{ f.mime_type }}"
-                          data-name="{{ f.original_name }}">Vista previa</button>
+                          data-name="{{ f.original_name }}"
+                          title="Vista previa" aria-label="Vista previa">{{ icono(iconos.vista) }}</button>
+                {% else %}
+                  <span class="btn btn-icon btn-hueco" aria-hidden="true"></span>
                 {% endif %}
-                <button type="button" class="btn btn-small"
+                <button type="button" class="btn btn-icon"
                         data-action="props"
+                        data-file-id="{{ f.id }}"
+                        data-exif="{{ '1' if exiftool_disponible else '' }}"
                         data-name="{{ f.original_name }}"
                         data-uploader="{{ f.uploader_name }}"
                         data-visibility="{{ f.visibility }}"
                         data-size="{{ human_size(f.size_bytes) }}"
                         data-mime="{{ f.mime_type }}"
-                        data-date="{{ f.uploaded_at[:16].replace('T', ' ') }}">Propiedades</button>
-                {% if current_user.is_authenticated and (current_user.is_admin or current_user.id == f.uploader_id) %}
-                  <a class="btn btn-small" href="{{ url_for('file_permissions', file_id=f.id) }}">Permisos</a>
+                        data-date="{{ f.uploaded_at[:16].replace('T', ' ') }}"
+                        title="Propiedades" aria-label="Propiedades">{{ icono(iconos.propiedades) }}</button>
+                {% if exiftool_disponible %}
+                  <button type="button" class="btn btn-icon"
+                          data-action="exif"
+                          data-file-id="{{ f.id }}"
+                          data-name="{{ f.original_name }}"
+                          title="Metadatos" aria-label="Metadatos">{{ icono(iconos.metadatos) }}</button>
                 {% endif %}
-                {% if current_user.is_authenticated and (current_user.is_admin or current_user.id == f.uploader_id) and supports_metadata_removal(f.original_name, f.mime_type) %}
-                  <form method="post" action="{{ url_for('strip_metadata', file_id=f.id) }}"
-                        data-confirm="¿Eliminar los metadatos de este archivo?">
-                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                    <button type="submit" class="btn btn-small">Quitar metadatos</button>
-                  </form>
+                {% if puedeGestionar %}
+                  <a class="btn btn-icon" href="{{ url_for('file_permissions', file_id=f.id) }}"
+                     title="Permisos" aria-label="Permisos">{{ icono(iconos.permisos) }}</a>
+                  {% if supports_metadata_removal(f.original_name, f.mime_type) %}
+                    <form method="post" action="{{ url_for('strip_metadata', file_id=f.id) }}"
+                          data-confirm="¿Eliminar los metadatos de este archivo?">
+                      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                      <button type="submit" class="btn btn-icon"
+                              title="Quitar metadatos" aria-label="Quitar metadatos">{{ icono(iconos.quitarMetadatos) }}</button>
+                    </form>
+                  {% else %}
+                    <span class="btn btn-icon btn-hueco" aria-hidden="true"></span>
+                  {% endif %}
                 {% endif %}
                 {% if current_user.is_authenticated and current_user.is_admin %}
-                  <form method="post" action="{{ url_for('delete_file', file_id=f.id) }}"
+                  <form class="accion-peligrosa" method="post" action="{{ url_for('delete_file', file_id=f.id) }}"
                         data-confirm="¿Eliminar este archivo? No se puede deshacer.">
                     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                    <button type="submit" class="btn btn-small btn-danger">Eliminar</button>
+                    <button type="submit" class="btn btn-icon btn-icon-danger"
+                            title="Eliminar" aria-label="Eliminar">{{ icono(iconos.eliminar) }}</button>
                   </form>
                 {% endif %}
                 </div>
@@ -80,6 +198,7 @@
         </tbody>
       </table>
     </div>
+    <p class="hint hidden" id="filtro-vacio">Ningún archivo coincide con la búsqueda.</p>
   {% else %}
     <p>No hay archivos para mostrar todavía.</p>
   {% endif %}
@@ -112,7 +231,7 @@
   </div>
 
   <div class="modal-overlay" id="props-overlay">
-    <div class="modal">
+    <div class="modal modal-exif">
       <div class="modal-header">
         <h2>Propiedades del archivo</h2>
         <button type="button" class="modal-close"
@@ -127,6 +246,32 @@
           <tr><td>Tipo</td><td id="prop-mime"></td></tr>
           <tr><td>Fecha de subida</td><td id="prop-date"></td></tr>
         </table>
+        <h3 class="props-exif-titulo">Metadatos</h3>
+        <p class="hint" id="props-exif-estado"></p>
+        <div class="exif-scroll">
+          <table class="props-table exif-table">
+            <tbody id="props-exif-body"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div class="modal-overlay" id="exif-overlay">
+    <div class="modal modal-exif">
+      <div class="modal-header">
+        <h2 id="exif-title">Metadatos</h2>
+        <button type="button" class="modal-close"
+                data-action="close-modal" data-modal="exif-overlay">&times;</button>
+      </div>
+      <div class="modal-body">
+        <input type="search" id="exif-filtro" class="exif-filtro"
+               placeholder="Filtrar etiquetas" aria-label="Filtrar etiquetas">
+        <p class="hint" id="exif-estado"></p>
+        <div class="exif-scroll">
+          <table class="props-table exif-table">
+            <tbody id="exif-body"></tbody>
+          </table>
+        </div>
       </div>
     </div>
   </div>

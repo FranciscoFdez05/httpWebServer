@@ -26,13 +26,26 @@
   --orange: #f97316;
   --cyan: #06b6d4;
   --shadow: 0 4px 14px rgba(0, 0, 0, 0.35);
+  /* Cabecera y pie: tarjetas flotantes con el degradado de la marca. */
+  --brand-from: #6366f1;
+  --brand-to: #8b5cf6;
+  /* Mismo ancho útil que .container-wide (1700px menos su relleno lateral):
+     así cabecera, contenido y pie quedan alineados por los dos lados. */
+  --frame-width: min(calc(1700px - 3rem), calc(100% - 3rem));
 }
 
 body {
   margin: 0;
   min-height: 100vh;
   font-family: -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
-  background: var(--bg);
+  /* Decoración: pistas de circuito en tesela, apagadas hacia el centro con un
+     degradado para que no compitan con el contenido. Fija al hacer scroll,
+     así el dibujo no "corre" detrás de las tablas largas. */
+  background-color: var(--bg);
+  background-image:
+    radial-gradient(ellipse at center, rgba(13, 20, 32, 0.55) 0%, rgba(13, 20, 32, 0.15) 70%),
+    url("fondo.svg");
+  background-attachment: fixed;
   color: var(--text);
   display: flex;
   flex-direction: column;
@@ -41,28 +54,139 @@ body {
 
 a { transition: color 0.15s ease; }
 
+/* Barras de desplazamiento. La oscura del sistema es ancha y lleva flechas
+   arriba y abajo que no encajan con las tarjetas redondeadas. En Chromium se
+   dibuja una fina, sin flechas, con el pulgar redondeado y separado del borde
+   por un margen transparente (de ahí el borde del color de la pista y
+   background-clip), que se aclara al pasar el ratón. Los colores van en
+   hexadecimal porque son tonos intermedios que no existen como variable. */
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-corner { background: transparent; }
+::-webkit-scrollbar-button { display: none; }
+
+::-webkit-scrollbar-thumb {
+  background-color: #34445c;
+  border: 2px solid transparent;
+  border-radius: 999px;
+  background-clip: padding-box;
+}
+
+::-webkit-scrollbar-thumb:hover { background-color: #4a5b75; }
+::-webkit-scrollbar-thumb:active { background-color: var(--text-muted); }
+
+/* Firefox no tiene los pseudo-elementos anteriores; usa las propiedades
+   estándar. Van solo ahí porque en Chromium, si se declaran, anulan las
+   ::-webkit-scrollbar y se pierde el pulgar redondeado y el hover. */
+@supports not selector(::-webkit-scrollbar) {
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: #34445c transparent;
+  }
+}
+
+/* La cabecera es una tarjeta separada de los bordes, no una franja: así el
+   menú se lee como un panel más de la página. Sigue siendo sticky, con un
+   margen arriba para que al hacer scroll no quede pegada al borde. */
 .topbar {
-  background: var(--bg-panel);
-  border-bottom: 1px solid var(--border);
+  width: var(--frame-width);
+  margin: 1rem auto 0;
+  background: rgba(22, 31, 46, 0.92);
+  backdrop-filter: blur(8px);
+  border: 1px solid var(--border);
+  border-radius: 12px;
   color: var(--text);
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 0.85rem 1.5rem;
+  gap: 0.75rem 1.5rem;
+  padding: 0.6rem 1rem;
   flex-wrap: wrap;
   position: sticky;
-  top: 0;
+  top: 0.75rem;
   z-index: 10;
   box-shadow: var(--shadow);
 }
 
 .topbar .brand {
-  color: var(--accent);
+  display: inline-flex;
+  align-items: center;
+  gap: 0.55rem;
+  color: var(--text);
   text-decoration: none;
   font-weight: 700;
-  font-size: 1.15rem;
+  font-size: 1.1rem;
   letter-spacing: 0.01em;
 }
+
+.brand-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.9rem;
+  height: 1.9rem;
+  border-radius: 8px;
+  background: linear-gradient(135deg, var(--brand-from), var(--brand-to));
+  color: #fff;
+  box-shadow: 0 2px 8px rgba(99, 102, 241, 0.35);
+}
+
+.brand-icon-small {
+  width: 0.85rem;
+  height: 0.85rem;
+  border-radius: 4px;
+  box-shadow: none;
+  vertical-align: -0.1rem;
+  margin-right: 0.35rem;
+}
+
+.topbar-right {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.6rem 1.25rem;
+}
+
+.topbar-pills { display: flex; gap: 0.5rem; flex-wrap: wrap; }
+
+.pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.3rem 0.7rem;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg-panel-alt);
+  color: var(--text-muted);
+  font-size: 0.8rem;
+  white-space: nowrap;
+}
+
+.pill-mono { font-variant-numeric: tabular-nums; }
+/* Hasta que app.js pinta la hora, la píldora del reloj no ocupa sitio. */
+.pill-mono:empty { display: none; }
+
+.dot {
+  width: 0.5rem;
+  height: 0.5rem;
+  border-radius: 50%;
+  background: var(--text-muted);
+}
+.dot-ok { background: var(--green); box-shadow: 0 0 6px rgba(34, 197, 94, 0.7); }
+.dot-error { background: var(--red); box-shadow: 0 0 6px rgba(239, 68, 68, 0.7); }
+
+.icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 2rem;
+  height: 2rem;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg-panel-alt);
+}
+.topbar nav a.icon-btn { margin-left: 1rem; color: var(--text-muted); }
+.topbar nav a.icon-btn:hover { color: var(--text); border-color: var(--brand-from); }
 
 .brand-group { display: flex; align-items: center; gap: 0.75rem; }
 
@@ -115,13 +239,14 @@ button.version-chip:hover { color: var(--text); border-color: var(--accent); }
 .topbar nav {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
 }
 
 .topbar nav a {
   color: var(--text-muted);
   text-decoration: none;
-  margin-left: 1.25rem;
-  font-size: 0.95rem;
+  margin-left: 1.1rem;
+  font-size: 0.9rem;
 }
 
 .topbar nav a:hover { color: var(--text); }
@@ -145,13 +270,51 @@ button.version-chip:hover { color: var(--text); border-color: var(--accent); }
    pantalla en vez de forzar scroll horizontal dentro de 1200px. */
 .container-wide { max-width: 1700px; }
 
+/* Tres zonas: versión a la izquierda, barra de conexión en el centro y enlace
+   a la derecha. En pantallas estrechas se apilan en ese mismo orden. */
 .sitefooter {
-  border-top: 1px solid var(--border);
+  width: var(--frame-width);
+  margin: 0 auto 1rem;
+  border: 1px solid var(--border);
+  border-radius: 12px;
   background: var(--bg-panel);
-  padding: 1rem 1.5rem;
-  text-align: center;
-  font-size: 0.9rem;
+  padding: 0.7rem 1rem;
+  font-size: 0.85rem;
+  color: var(--text-muted);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.6rem 1.25rem;
+  box-shadow: var(--shadow);
 }
+
+.netbar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 0.4rem 1.1rem;
+}
+
+.stat { white-space: nowrap; }
+
+.stat-label {
+  font-size: 0.7rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--text-muted);
+}
+
+.stat-value {
+  color: var(--text);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.netbar .btn { padding: 0.25rem 0.65rem; font-size: 0.75rem; }
+.netbar .btn:disabled { opacity: 0.6; cursor: wait; }
 
 .sitefooter a {
   color: var(--blue);
@@ -255,6 +418,11 @@ section + section { margin-top: 2.5rem; }
 }
 .badge-public { background: rgba(59, 130, 246, 0.15); color: #93c5fd; }
 .badge-private { background: rgba(234, 179, 8, 0.15); color: #fde047; }
+/* Resultado de cada paso del diagnóstico del HTTPS. */
+.badge-diag-ok { background: rgba(34, 197, 94, 0.15); color: #86efac; }
+.badge-diag-aviso { background: rgba(234, 179, 8, 0.15); color: #fde047; }
+.badge-diag-error { background: rgba(239, 68, 68, 0.15); color: #fca5a5; }
+.badge-diag-omitido { background: rgba(139, 152, 171, 0.15); color: var(--text-muted); }
 
 /* `.actions` es una celda de tabla: no puede ser flex sin romper la
    alineación de las columnas, así que el flex va en el div de dentro. */
@@ -295,7 +463,15 @@ section + section { margin-top: 2.5rem; }
 }
 
 .btn {
-  display: inline-block;
+  /* inline-flex y no inline-block: centra el icono con el texto sin depender
+     de vertical-align. */
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  /* Sin esto un <button> usa la fuente del sistema y un <a class="btn"> la de
+     la página: miden distinto y en una misma fila quedan desalineados. */
+  font-family: inherit;
+  line-height: 1.2;
   background: var(--blue);
   color: #fff;
   border: none;
@@ -316,6 +492,39 @@ section + section { margin-top: 2.5rem; }
 .btn-small { padding: 0.35rem 0.75rem; font-size: 0.8rem; }
 .btn-danger { background: var(--red); }
 .btn-danger:hover { background: var(--red-dark); }
+.btn:focus-visible { outline: 2px solid var(--brand-from); outline-offset: 2px; }
+
+/* Acciones secundarias de cada archivo: solo icono, con el nombre en title y
+   aria-label. Con siete botones con texto la fila ocupaba más que el nombre
+   del archivo y todo competía con la acción principal (Descargar). */
+.btn-icon {
+  width: 2rem;
+  height: 2rem;
+  padding: 0;
+  background: transparent;
+  border: 1px solid var(--border);
+  color: var(--text-muted);
+}
+.btn-icon:hover {
+  background: var(--bg-panel-alt);
+  border-color: var(--brand-from);
+  color: var(--text);
+}
+.btn.btn-icon svg { margin: 0; }
+.btn-icon-danger:hover {
+  background: rgba(239, 68, 68, 0.12);
+  border-color: rgba(239, 68, 68, 0.5);
+  color: #fca5a5;
+}
+/* Hueco de un botón que no aplica a este archivo: ocupa su sitio para que
+   los iconos no bailen de columna entre filas. */
+.btn-hueco { visibility: hidden; }
+/* Eliminar se separa del resto para no pulsarlo por error. */
+.actions-inner .accion-peligrosa {
+  margin-left: 0.35rem;
+  padding-left: 0.75rem;
+  border-left: 1px solid var(--border);
+}
 
 .center-screen {
   flex: 1;
@@ -369,6 +578,41 @@ section + section { margin-top: 2.5rem; }
   outline: none;
   border-color: var(--accent);
   box-shadow: 0 0 0 3px rgba(234, 179, 8, 0.15);
+}
+
+/* Flechas de los campos numéricos. La nativa de Chromium es un bloque gris
+   diminuto que desentona con el campo; se quita su aspecto y se dibujan dos
+   chevrones con una línea que los separa del número. El navegador sigue
+   gestionando el clic (mitad de arriba sube, mitad de abajo baja), así que no
+   hace falta JS. El color va fijo en el SVG porque una url() no puede leer
+   variables CSS: es el valor de --text-muted. Firefox no expone este
+   pseudo-elemento y mantiene su flecha nativa, que con color-scheme: dark ya
+   es oscura. */
+input[type="number"]::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+  appearance: none;
+  align-self: stretch;
+  width: 1.1rem;
+  margin: -0.3rem -0.3rem -0.3rem 0.45rem;
+  border-left: 1px solid var(--border);
+  border-radius: 0 5px 5px 0;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 16' fill='none' stroke='%238b98ab' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2.5 6.5 5 4l2.5 2.5M2.5 9.5 5 12l2.5-2.5'/%3E%3C/svg%3E") center / 0.6rem auto no-repeat;
+  cursor: pointer;
+  opacity: 0.55;
+  transition: opacity 0.15s ease, background-color 0.15s ease;
+}
+
+input[type="number"]:hover::-webkit-inner-spin-button,
+input[type="number"]:focus::-webkit-inner-spin-button {
+  opacity: 1;
+}
+
+input[type="number"]::-webkit-inner-spin-button:hover {
+  background-color: rgba(255, 255, 255, 0.06);
+}
+
+input[type="number"]:disabled::-webkit-inner-spin-button {
+  display: none;
 }
 
 .form-box input[type="file"] {
@@ -476,7 +720,26 @@ section + section { margin-top: 2.5rem; }
   border: 1px solid var(--border);
   border-radius: 6px;
   padding: 0.35rem 0.6rem;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
 }
+
+.file-list li span { overflow-wrap: anywhere; }
+
+.file-list-quitar {
+  flex-shrink: 0;
+  background: none;
+  border: none;
+  padding: 0;
+  font: inherit;
+  color: var(--text-muted);
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.file-list-quitar:hover { color: var(--text); }
 
 .modal-overlay {
   display: none;
@@ -605,8 +868,7 @@ section + section { margin-top: 2.5rem; }
 /* El número de versión del pie: presente pero discreto, para poder comprobar
    de un vistazo qué versión está sirviendo el servidor. */
 .sitefooter .version {
-  opacity: 0.65;
-  margin-right: 0.75rem;
+  white-space: nowrap;
 }
 
 /* En la pantalla de Ajustes, de dónde sale cada valor. Discreto: solo importa
@@ -975,9 +1237,659 @@ section + section { margin-top: 2.5rem; }
   .setting-control input[type="number"] { text-align: left; }
 }
 
+/* El campo sin estilo heredaba el borde blanco y el fondo gris nativos del
+   navegador; se pinta como un bloque de código acorde al tema oscuro. */
 .wget-command {
+  display: block;
   width: 100%;
-  margin-bottom: 0.75rem;
+  box-sizing: border-box;
+  margin: 0.25rem 0 0.75rem;
+  padding: 0.65rem 0.8rem;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--bg);
+  color: var(--text);
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: 0.85rem;
+  text-overflow: ellipsis;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.wget-command:focus {
+  outline: none;
+  border-color: var(--blue);
+  box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.2);
+}
+
+/* Al abrir el modal el comando queda seleccionado: la selección por defecto
+   (azul saturado) tapaba el texto. */
+.wget-command::selection {
+  background: rgba(59, 130, 246, 0.35);
+  color: var(--text);
+}
+
+/* El aviso de archivo privado es una advertencia real (wget recibirá un 403),
+   no una ayuda más: se destaca para que no pase desapercibido. */
+.wget-command ~ .hint {
+  margin: 0 0 0.75rem;
+  padding: 0.55rem 0.75rem;
+  border: 1px solid rgba(234, 179, 8, 0.3);
+  border-left: 3px solid var(--accent);
+  border-radius: 7px;
+  background: rgba(234, 179, 8, 0.08);
+  color: #e5c76b;
+}
+
+.wget-command ~ .btn {
+  display: flex;
+  margin-left: auto;
+}
+
+/* ── Metadatos (exiftool) ─────────────────────────────────────────────────── */
+.modal-exif { max-width: 860px; }
+.exif-filtro { width: 100%; margin-bottom: 0.5rem; }
+.exif-scroll { max-height: 60vh; overflow-y: auto; }
+.exif-table td { vertical-align: top; }
+.props-exif-titulo { font-size: 1rem; margin: 1.25rem 0 0.25rem; }
+.exif-table td:first-child { width: 35%; padding-right: 0.75rem; }
+/* Valores largos sin espacios (hashes, base64, rutas) desbordaban la tabla. */
+.exif-table td:last-child { overflow-wrap: anywhere; }
+.exif-table tr.exif-grupo td {
+  color: var(--brand-to);
+  font-weight: 600;
+  font-size: 0.78rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  padding-top: 0.9rem;
+}
+
+/* ── Cabecera: zona de usuario ────────────────────────────────────────────── */
+.topbar-actions { gap: 0.5rem; }
+.topbar nav.topbar-actions a { margin-left: 0; }
+.topbar nav.topbar-actions .btn { color: #fff; }
+
+.user-pill { color: var(--text); padding: 0.2rem 0.7rem 0.2rem 0.25rem; }
+
+.avatar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.5rem;
+  height: 1.5rem;
+  border-radius: 6px;
+  background: linear-gradient(135deg, var(--brand-from), var(--brand-to));
+  color: #fff;
+  font-size: 0.75rem;
+  font-weight: 700;
+}
+
+.role-tag {
+  padding: 0.05rem 0.45rem;
+  border-radius: 999px;
+  background: rgba(99, 102, 241, 0.18);
+  color: #a5b4fc;
+  font-size: 0.68rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.icon-btn-small { width: 1.75rem; height: 1.75rem; color: var(--text-muted); }
+.icon-btn-small:hover { color: var(--text); border-color: var(--brand-from); }
+
+/* Los botones con icono: el SVG alineado con el texto, no con la base. */
+.btn svg { vertical-align: -0.2rem; margin-right: 0.35rem; }
+
+/* ── Cabecera de página (portada) ─────────────────────────────────────────── */
+.page-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  flex-wrap: wrap;
+  margin-bottom: 1rem;
+  padding-left: 1rem;
+  border-left: 3px solid var(--brand-from);
+}
+.page-head h1 { margin: 0; }
+.page-sub { margin: 0; color: var(--text-muted); font-size: 0.85rem; }
+/* Sin título, el relleno superior general del contenedor dejaba una franja
+   vacía entre la barra superior y la cabecera de la portada. */
+.container:has(> .page-head) { padding-top: 1rem; }
+.page-tools { display: flex; align-items: center; gap: 0.75rem; }
+
+/* ── Portada: selector de vista (lista / bloques) ─────────────────────────── */
+.vista-toggle {
+  display: inline-flex;
+  gap: 0.2rem;
+  padding: 0.2rem;
+  background: var(--bg-panel);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+
+.vista-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 2rem;
+  height: 2rem;
+  padding: 0;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+.vista-btn:hover { color: var(--text); }
+.vista-btn[aria-pressed="true"] { background: var(--bg-panel-alt); color: var(--text); }
+.vista-btn:focus-visible { outline: 2px solid var(--brand-from); outline-offset: 1px; }
+
+/* La cabecera de la tabla se queda arriba al hacer scroll dentro de la caja. */
+.files-view .file-table th { position: sticky; top: 0; z-index: 1; }
+
+/* En la lista la etiqueta de extensión sobra: ya está en el nombre. */
+.file-ext { display: none; }
+
+/* ── Vista en bloques ──────────────────────────────────────────────────────
+   Es la misma tabla maquetada como rejilla de tarjetas, no un segundo
+   listado: así cada botón y cada permiso se pinta en un solo sitio de la
+   plantilla y las dos vistas no pueden desincronizarse. */
+.files-view[data-vista="bloques"] {
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+}
+.files-view[data-vista="bloques"] .file-table { display: block; background: transparent; }
+.files-view[data-vista="bloques"] thead { display: none; }
+
+.files-view[data-vista="bloques"] tbody {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(19rem, 1fr));
+  gap: 1rem;
+}
+
+.files-view[data-vista="bloques"] tbody tr {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  grid-template-rows: auto auto auto 1fr;
+  gap: 0.45rem 0.75rem;
+  padding: 1rem;
+  background: var(--bg-panel);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+.files-view[data-vista="bloques"] tbody tr:hover { border-color: var(--brand-from); }
+
+.files-view[data-vista="bloques"] td {
+  display: block;
+  padding: 0;
+  border: none;
+  white-space: normal;
+}
+
+.files-view[data-vista="bloques"] .col-name {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: 0.7rem;
+  width: auto;
+  min-width: 0;
+  font-weight: 600;
+}
+
+.files-view[data-vista="bloques"] .file-ext {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  width: 2.6rem;
+  height: 2.6rem;
+  border-radius: 8px;
+  background: linear-gradient(135deg, var(--brand-from), var(--brand-to));
+  color: #fff;
+  font-size: 0.68rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+
+.files-view[data-vista="bloques"] .file-name { min-width: 0; }
+
+.files-view[data-vista="bloques"] .col-by,
+.files-view[data-vista="bloques"] .col-date { color: var(--text-muted); font-size: 0.8rem; }
+.files-view[data-vista="bloques"] .col-by::before { content: "Subido por "; }
+.files-view[data-vista="bloques"] .col-vis { grid-row: 2; grid-column: 2; }
+.files-view[data-vista="bloques"] .col-date { grid-column: 1 / -1; }
+
+.files-view[data-vista="bloques"] .actions {
+  grid-column: 1 / -1;
+  align-self: end;
+  padding-top: 0.75rem;
+  border-top: 1px solid var(--border);
+}
+.files-view[data-vista="bloques"] .actions-inner { flex-wrap: wrap; justify-content: flex-start; }
+/* En las tarjetas no hay columnas que alinear: los huecos solo dejarían
+   espacios raros entre iconos. */
+.files-view[data-vista="bloques"] .btn-hueco { display: none; }
+/* La tarjeta no tiene ancho para Descargar y los siete iconos en una fila:
+   Descargar va arriba a todo el ancho y los iconos debajo, con Eliminar
+   empujado al extremo. */
+.files-view[data-vista="bloques"] .actions-inner > .btn-small { flex: 1 1 100%; }
+.files-view[data-vista="bloques"] .accion-peligrosa {
+  margin-left: auto;
+  padding-left: 0;
+  border-left: none;
+}
+
+/* ── Portada a pantalla fija ───────────────────────────────────────────────
+   Cabecera y pie se quedan quietos y solo la caja de archivos hace scroll.
+   Solo en pantallas con sitio: en un móvil el pie ocupa varias líneas y la
+   caja quedaría en una franja diminuta, así que ahí se vuelve al scroll de
+   toda la página. */
+@media (min-width: 800px) and (min-height: 560px) {
+  body:has(.files-view) {
+    height: 100vh;
+    height: 100dvh;
+    overflow: hidden;
+  }
+  body:has(.files-view) .container {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    padding-bottom: 1.25rem;
+  }
+  body:has(.files-view) .container > * { flex-shrink: 0; }
+  /* flex-shrink y no flex-grow: con pocos archivos la caja mide lo que su
+     contenido y no se estira hasta el pie con un hueco vacío dentro. */
+  body:has(.files-view) .container > .files-view { flex-shrink: 1; min-height: 0; }
+}
+
+/* ── Panel de ajustes ─────────────────────────────────────────────────────────
+   Una sola tarjeta grande partida en dos: la barra de secciones a la
+   izquierda y el contenido a la derecha. Las páginas de dentro siguen siendo
+   las de siempre; este bloque solo cambia el marco y cómo se ven sus tarjetas. */
+.panel {
+  display: grid;
+  grid-template-columns: 15rem 1fr;
+  min-height: 70vh;
+  background: rgba(22, 31, 46, 0.88);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  box-shadow: var(--shadow);
+  overflow: hidden;
+}
+
+.panel-side {
+  border-right: 1px solid var(--border);
+  background: rgba(13, 20, 32, 0.35);
+}
+
+.panel-side-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 1.1rem 1rem 1rem 1.25rem;
+  border-bottom: 1px solid var(--border);
+  font-weight: 700;
+  font-size: 1.05rem;
+}
+
+.panel-nav { display: flex; flex-direction: column; gap: 0.2rem; padding: 0.75rem; }
+
+.panel-nav a {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  padding: 0.6rem 0.75rem;
+  border-radius: 8px;
+  color: var(--text-muted);
+  text-decoration: none;
+  font-size: 0.9rem;
+}
+.panel-nav a:hover { background: var(--bg-panel-alt); color: var(--text); }
+.panel-nav a.active { background: rgba(99, 102, 241, 0.14); color: #a5b4fc; }
+.panel-nav a.active::before {
+  content: "";
+  position: absolute;
+  left: -0.75rem;
+  top: 0.35rem;
+  bottom: 0.35rem;
+  width: 3px;
+  border-radius: 0 3px 3px 0;
+  background: var(--brand-from);
+}
+.panel-nav hr { border: none; border-top: 1px solid var(--border); margin: 0.5rem 0.25rem; width: auto; }
+
+.panel-main { padding: 1.75rem 2rem 2rem; min-width: 0; }
+
+.panel-title { font-size: 1.45rem; margin: 0 0 1.25rem; }
+
+/* Dentro del panel todo va alineado a la izquierda y a lo ancho: el centrado
+   de las páginas sueltas aquí dejaría una columna estrecha en medio. */
+.panel-main .page-centered { align-items: stretch; text-align: left; }
+.panel-main .page-centered .hint { text-align: left; }
+.panel-main .settings { max-width: none; }
+.panel-main .card { margin: 0 0 1.25rem; }
+.panel-main section + section { margin-top: 0; }
+
+.panel-main .card {
+  background: rgba(27, 36, 54, 0.6);
+  box-shadow: none;
+}
+
+.panel-main .card-head { background: transparent; padding: 1.1rem 1.35rem; }
+.panel-main .card-foot { background: transparent; }
+
+.card-title { display: flex; align-items: flex-start; gap: 0.9rem; }
+.card-title h2 { margin: 0; }
+
+.card-icon {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 2.2rem;
+  height: 2.2rem;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg);
+  color: #818cf8;
+}
+.card-icon-danger { color: var(--red); }
+
+.card-desc { margin: 0.25rem 0 0; color: var(--text-muted); font-size: 0.85rem; line-height: 1.5; }
+.card-desc code { font-size: 0.9em; }
+
+/* Formularios y tablas que ya van dentro de una tarjeta no necesitan otro
+   borde ni otra sombra propios. */
+.form-plain { background: transparent; border: none; box-shadow: none; padding: 0; max-width: 420px; }
+.table-plain { border: none; border-radius: 0; box-shadow: none; }
+.table-plain .file-table { background: transparent; }
+
+@media (max-width: 800px) {
+  .panel { grid-template-columns: 1fr; }
+  .panel-side { border-right: none; border-bottom: 1px solid var(--border); }
+  .panel-nav { flex-direction: row; flex-wrap: wrap; }
+  .panel-nav hr { display: none; }
+  .panel-nav a.active::before { display: none; }
+  .panel-main { padding: 1.25rem; }
+}
+
+/* ── Prueba de velocidad (modal) ─────────────────────────────────────────── */
+.modal-speed { max-width: 520px; }
+
+.speed-ruta {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin: 0 0 0.5rem;
+  font-size: 0.85rem;
+  color: var(--text-muted);
+}
+.speed-ruta strong { color: var(--text); }
+.speed-flecha { color: var(--brand-to); font-size: 1.1rem; }
+
+.speed-gauge {
+  position: relative;
+  max-width: 340px;
+  margin: 0 auto;
+}
+.speed-gauge svg { display: block; width: 100%; }
+.speed-gauge text {
+  fill: var(--text-muted);
+  font-size: 8px;
+  text-anchor: middle;
+}
+.speed-track, .speed-arc {
+  fill: none;
+  stroke-width: 12;
+  stroke-linecap: round;
+}
+.speed-track { stroke: var(--bg-panel-alt); }
+/* El color dice qué fase se está midiendo; casa con el de su resultado. */
+.speed-arc { stroke: var(--text-muted); transition: stroke-dashoffset 0.15s linear; }
+.speed-gauge.fase-bajada .speed-arc { stroke: var(--cyan); }
+.speed-gauge.fase-subida .speed-arc { stroke: var(--brand-to); }
+
+.speed-lectura {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0.2rem;
+  text-align: center;
+}
+.speed-valor {
+  display: block;
+  font-size: 2.4rem;
+  font-weight: 700;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+.speed-unidad { font-size: 0.8rem; color: var(--text-muted); }
+
+.speed-fase {
+  text-align: center;
+  margin: 0.75rem 0 0.4rem;
+  font-weight: 600;
+}
+
+.speed-progreso {
+  height: 4px;
+  background: var(--bg-panel-alt);
+  border-radius: 2px;
+  overflow: hidden;
+}
+.speed-progreso div {
+  height: 100%;
+  width: 0;
+  background: linear-gradient(90deg, var(--brand-from), var(--brand-to));
+}
+
+.speed-resultados {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 0.5rem;
+  margin-top: 1rem;
+}
+.speed-dato {
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 0.5rem;
+  text-align: center;
+}
+.speed-dato .stat-label { display: block; margin-bottom: 0.2rem; }
+.speed-num { font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.speed-dato-bajada .speed-num { color: var(--cyan); }
+.speed-dato-subida .speed-num { color: var(--brand-to); }
+
+.speed-nota {
+  margin: 1rem 0 0;
+  font-size: 0.75rem;
+  color: var(--text-muted);
+  text-align: center;
+}
+.speed-acciones { display: flex; justify-content: center; margin-top: 0.9rem; }
+.speed-acciones .btn:disabled { opacity: 0.6; cursor: wait; }
+
+@media (max-width: 480px) {
+  .speed-resultados { grid-template-columns: repeat(2, 1fr); }
+}
+
+/* ── Buscador y filtros de la lista de archivos ───────────────────────────── */
+.file-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  margin-bottom: 1rem;
+}
+
+.file-filters input[type="search"],
+.file-filters select {
+  padding: 0.45rem 0.7rem;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--bg-panel);
+  color: var(--text);
+  font-size: 0.85rem;
+  transition: border-color 0.15s ease;
+}
+
+/* El buscador se queda con el espacio libre; los desplegables miden lo que
+   su texto, para que la fila no salte de tamaño al cambiar de opción. */
+.file-filters .filter-search { flex: 1 1 16rem; min-width: 12rem; }
+
+.file-filters input[type="search"]:focus,
+.file-filters select:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px rgba(234, 179, 8, 0.15);
+}
+
+/* Desplegables de filtro. Se quita la flecha nativa y se dibuja un chevrón
+   propio, con el mismo color fijo que el de los campos numéricos (una url()
+   no puede leer variables CSS: es el valor de --text-muted). */
+.file-filters select {
+  -webkit-appearance: none;
+  appearance: none;
+  padding-right: 2rem;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 8' fill='none' stroke='%238b98ab' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M1.5 1.75 6 6.25l4.5-4.5'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 0.7rem center;
+  background-size: 0.7rem auto;
+  cursor: pointer;
+}
+
+.file-filters select:hover { border-color: #34445c; }
+
+/* Sin soporte de base-select (Firefox, Safari) la lista sigue siendo la del
+   sistema; solo se le fijan los colores para que no salga en claro. */
+.file-filters select option {
+  background: var(--bg-panel);
+  color: var(--text);
+}
+
+/* Navegadores con <select> personalizable (Chromium 135+): la lista abierta
+   pasa a ser un panel con el aspecto del resto de la interfaz en lugar del
+   resaltado azul del sistema. Se mantiene el chevrón propio, por eso se
+   oculta el icono del picker y la marca de opción elegida, que se indica con
+   el color de acento. */
+@supports (appearance: base-select) {
+  .file-filters select,
+  .file-filters select::picker(select) {
+    appearance: base-select;
+  }
+
+  /* base-select mide el botón por la opción elegida y no por la más larga,
+     así que la fila saltaría al filtrar. Un mínimo común que cabe la opción
+     más larga de cada filtro lo evita y alinea los cuatro. Solo un nombre de
+     usuario más largo que eso hace crecer el suyo. */
+  .file-filters select { min-width: 10rem; }
+
+  .file-filters select::picker-icon { display: none; }
+
+  .file-filters select::picker(select) {
+    margin-top: 0.3rem;
+    padding: 0.3rem;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: var(--bg-panel-alt);
+    box-shadow: var(--shadow);
+  }
+
+  .file-filters select option {
+    padding: 0.4rem 0.65rem;
+    border-radius: 5px;
+    background: transparent;
+    font-size: 0.85rem;
+    cursor: pointer;
+  }
+
+  .file-filters select option::checkmark { display: none; }
+
+  .file-filters select option:hover,
+  .file-filters select option:focus-visible {
+    outline: none;
+    background: rgba(255, 255, 255, 0.06);
+  }
+
+  .file-filters select option:checked {
+    color: var(--accent);
+    font-weight: 600;
+  }
+}
+
+.filter-count { color: var(--text-muted); font-size: 0.85rem; white-space: nowrap; }
+
+@media (max-width: 640px) {
+  .file-filters select { flex: 1 1 45%; }
+}
+
+/* Tooltip propio (lo crea app.js a partir del atributo title). Tono y borde
+   del hover de .btn-icon para que el globo se lea como parte del botón. */
+.tooltip {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 1000;
+  width: max-content;
+  max-width: 16rem;
+  padding: 0.35rem 0.65rem;
+  background: var(--bg-panel-alt);
+  color: var(--text);
+  /* Opaco a propósito: con un borde translúcido la flecha, que lo pisa,
+     se vería de otro tono que el resto del contorno. */
+  border: 1px solid #3b428a;
+  border-radius: 6px;
+  box-shadow: var(--shadow);
+  font-size: 0.78rem;
+  font-weight: 500;
+  line-height: 1.3;
+  pointer-events: none;
+  opacity: 0;
+  visibility: hidden;
+  transform: translateY(3px);
+  transition: opacity 0.12s ease, transform 0.12s ease, visibility 0s linear 0.12s;
+}
+.tooltip[data-lado="abajo"] { transform: translateY(-3px); }
+.tooltip.visible {
+  opacity: 1;
+  visibility: visible;
+  transform: none;
+  transition: opacity 0.12s ease, transform 0.12s ease;
+}
+
+/* Flecha: un cuadrado girado que hereda el fondo y solo dibuja los dos
+   bordes que quedan hacia fuera. */
+.tooltip::after {
+  content: "";
+  position: absolute;
+  left: var(--flecha-x, 50%);
+  width: 8px;
+  height: 8px;
+  background: inherit;
+  border: 1px solid transparent;
+  transform: translateX(-50%) rotate(45deg);
+}
+.tooltip[data-lado="arriba"]::after {
+  bottom: -5px;
+  border-right-color: inherit;
+  border-bottom-color: inherit;
+}
+.tooltip[data-lado="abajo"]::after {
+  top: -5px;
+  border-left-color: inherit;
+  border-top-color: inherit;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tooltip,
+  .tooltip.visible { transition: none; transform: none; }
 }

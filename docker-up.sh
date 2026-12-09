@@ -1,7 +1,9 @@
 #!/usr/bin/env sh
-# Lanza el stack con el puerto y la versión que usa la propia app, para que
-# el mapeo host:contenedor de docker-compose.yml (${PORT}) y la etiqueta de
-# la imagen (${APP_VERSION}) no puedan desincronizarse del código.
+# Lanza el stack (la app y su Caddy) con los puertos y la versión que usa la
+# propia app, para que el mapeo host:contenedor de docker-compose.yml
+# (${PORT}, ${HTTPS_PORT}) y la etiqueta de la imagen (${APP_VERSION}) no
+# puedan desincronizarse del código. También es como se aplica un cambio de
+# puertos hecho desde Administración → HTTPS.
 # Para ACTUALIZAR una instalación ya en marcha usa ./docker-update.sh.
 # Uso: ./docker-up.sh [args...]
 set -e
@@ -9,27 +11,18 @@ cd "$(dirname "$0")"
 
 SERVICIO="httpwebserver"
 
+# La regla de qué puerto manda (.env, panel, config.ini) vive en un solo sitio.
+. ./docker-puertos.sh
+
 if ! command -v docker >/dev/null 2>&1; then
     echo "Error: docker no está instalado o no está en el PATH." >&2
     exit 1
 fi
 
-# Puerto de fábrica, desde config.ini y sin depender de python en el host
-# (dentro del contenedor sí se usa configparser): solo se mira la clave
-# "port" que esté bajo la sección [server].
-PORT_CONFIG_INI=$(awk -F= '
-    /^[[:space:]]*\[/ { section=$0; gsub(/[][ \t\r]/, "", section); next }
-    section == "server" {
-        key=$1; gsub(/[ \t\r]/, "", key)
-        if (key == "port") { val=$2; gsub(/[ \t\r]/, "", val); print val; exit }
-    }
-' config.ini)
-
 # Si no existe .env todavía (primer arranque en esta máquina), lo crea a
 # partir de .env.example con una SECRET_KEY aleatoria ya generada, para
-# no tener que hacerlo a mano. El puerto se siembra desde config.ini, para
-# que crear el .env no cambie por sorpresa el puerto de una instalación que
-# ya tenía config.ini editado.
+# no tener que hacerlo a mano. Los puertos NO se siembran: sin PORT en .env
+# se pueden elegir desde Administración → HTTPS, y si no, salen de config.ini.
 if [ ! -f .env ]; then
     if command -v openssl >/dev/null 2>&1; then
         SECRET_KEY=$(openssl rand -hex 32)
@@ -41,30 +34,10 @@ if [ ! -f .env ]; then
         echo "Error: no se pudo generar una SECRET_KEY aleatoria." >&2
         exit 1
     fi
-    case "$PORT_CONFIG_INI" in
-        ''|*[!0-9]*) PUERTO_SEMILLA=8000 ;;
-        *) PUERTO_SEMILLA="$PORT_CONFIG_INI" ;;
-    esac
-    sed -e "s|^SECRET_KEY=.*|SECRET_KEY=$SECRET_KEY|" \
-        -e "s|^PORT=.*|PORT=$PUERTO_SEMILLA|" .env.example > .env
+    sed -e "s|^SECRET_KEY=.*|SECRET_KEY=$SECRET_KEY|" .env.example > .env
     chmod 600 .env
     echo "Creado .env con una SECRET_KEY nueva generada automáticamente."
 fi
-
-# El puerto lo manda .env si lo define, y si no config.ini. Mismo criterio
-# que app.py y que docker-update.sh: config.ini son los valores de fábrica
-# (viaja con el código y se actualiza con él), y .env es la configuración de
-# ESTA instalación, que no se versiona y sobrevive a los git pull.
-PORT=$(sed -n 's/^[[:space:]]*PORT[[:space:]]*=[[:space:]]*\([0-9][0-9]*\).*/\1/p' .env 2>/dev/null | head -n 1)
-[ -n "$PORT" ] || PORT="$PORT_CONFIG_INI"
-
-case "$PORT" in
-    ''|*[!0-9]*)
-        echo "Aviso: no hay un puerto válido en .env ni en [server] de config.ini, se usa 8000." >&2
-        PORT=8000
-        ;;
-esac
-export PORT
 
 # Etiqueta de la imagen. Sin esto cada build dejaría la imagen anterior sin
 # nombre, y docker-update.sh no tendría ninguna versión a la que volver si la
@@ -91,32 +64,40 @@ export HOST_LAN_IPS
 # idempotente: si ya existe, no hace nada.
 docker volume create httpWebServer >/dev/null
 
-docker compose up -d --build "$@"
+# Primero la imagen y después los puertos: lo elegido en el panel vive en el
+# volumen de datos y se lee con la propia imagen de la app (ver
+# docker-puertos.sh), así que tiene que existir antes.
+docker compose build
+resolver_puertos "httpwebserver:$APP_VERSION"
 
-# El esquema depende de si el HTTPS está activado, y ese estado vive en el
-# volumen de datos (lo escribe la pantalla de Administración), no en ningún
-# fichero del repositorio. Se le pregunta al contenedor, que es quien lo sabe.
-if docker compose exec -T "$SERVICIO" test -f /data/tls/enabled 2>/dev/null; then
-    ESQUEMA="https"
-else
-    ESQUEMA="http"
+docker compose up -d "$@"
+
+# "up -d" vuelve en cuanto crea los contenedores, aunque la app se caiga al
+# segundo. Si no está en marcha, mejor decirlo aquí que dejar que se descubra
+# al abrir la web.
+if ! docker compose ps --status running --services 2>/dev/null | grep -qx "$SERVICIO"; then
+    echo "Aviso: la aplicación no está en marcha. Mira: docker compose logs $SERVICIO" >&2
 fi
 
-# La app escucha en 0.0.0.0 dentro del contenedor y el puerto se publica
-# en el host, así que cualquier equipo de la LAN entra por la IP de este
-# servidor. Se muestran las IPs locales para no tener que buscarlas.
+# La app escucha dentro de su contenedor y Caddy publica los puertos en el
+# host, así que cualquier equipo de la LAN entra por la IP de este servidor.
+# Se muestran las IPs locales para no tener que buscarlas.
+IPS=$(ips_de_la_lan)
+[ -n "$IPS" ] || IPS="<IP-de-este-servidor>"
 echo
-echo "Servidor $APP_VERSION levantado en el puerto $PORT ($ESQUEMA)."
-echo "Accesos desde la LAN:"
-for ip in $(ips_de_la_lan); do
-    echo "  $ESQUEMA://$ip:$PORT"
+echo "Servidor $APP_VERSION levantado. Accesos desde la LAN:"
+for ip in $IPS; do
+    echo "  http://$ip:$PORT"
 done
-if [ -z "$(ips_de_la_lan)" ]; then
-    echo "  $ESQUEMA://<IP-de-este-servidor>:$PORT"
-fi
-
-if [ "$ESQUEMA" = "http" ]; then
+if json_https_activo "$ESTADO_TLS"; then
+    for ip in $IPS; do
+        echo "  https://$ip:$HTTPS_PORT"
+    done
+else
     echo
     echo "Va por HTTP sin cifrar: la contraseña y la sesión viajan en claro."
     echo "Para cifrarlo en la LAN, entra como administrador en /admin/https."
 fi
+echo
+echo "Si no responde desde otro equipo, abre los puertos en el firewall:"
+echo "  sudo ufw allow $PORT/tcp && sudo ufw allow $HTTPS_PORT/tcp"

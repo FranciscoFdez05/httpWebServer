@@ -191,25 +191,16 @@ def test_restablecer_desde_la_pantalla(modulo, monkeypatch):
     assert modulo.cuota_usuario_mb() == 0
 
 
-def test_activar_y_desactivar_https_desde_ajustes(modulo):
-    """Es lo que se pedía poder hacer sin buscarlo: el interruptor está en
-    Ajustes, junto al resto."""
-    import tls
-
+def test_ajustes_enlaza_al_panel_de_https(modulo):
+    """El HTTPS ya no se enciende desde Ajustes: tiene su propio panel, con el
+    certificado, los puertos y las comprobaciones. Ajustes enseña el estado y
+    lleva hasta él."""
     cliente = modulo.app.test_client()
     entrar(cliente, "root", "contrasena-de-instalacion")
 
     cuerpo = cliente.get("/admin/ajustes").data.decode()
-    assert "activar_https" in cuerpo
-
-    cliente.post(
-        "/admin/ajustes",
-        data={"accion": "activar_https", "nombres_https": "192.168.1.152"},
-    )
-    assert tls.esta_activo(modulo.DATA_DIR) is True
-
-    cliente.post("/admin/ajustes", data={"accion": "desactivar_https"})
-    assert tls.esta_activo(modulo.DATA_DIR) is False
+    assert "/admin/https" in cuerpo
+    assert "Desactivado" in cuerpo
 
 
 def test_el_limite_de_subida_guardado_se_aplica_a_una_subida(modulo, monkeypatch):

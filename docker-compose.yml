@@ -13,12 +13,12 @@ services:
     image: "httpwebserver:${APP_VERSION:-dev}"
     container_name: httpWebServer
     restart: unless-stopped
-    # Mapeo explícito host:contenedor. PORT se lee de .env (y si no, de
-    # config.ini) y se exporta automáticamente al llamar a ./docker-up.sh o
-    # ./docker-update.sh, en vez de "docker compose up" directo. El "8000" de
-    # aquí es solo el valor por defecto si alguna vez se lanza sin el script.
-    ports:
-      - "${PORT:-8000}:${PORT:-8000}"
+    # Sin "ports": a la aplicación solo se llega a través de Caddy, que es quien
+    # publica los puertos en el host. Publicarla también aquí sería una segunda
+    # puerta en claro por la que saltarse el proxy, y con ProxyFix activo
+    # cualquiera podría falsificar su IP con X-Forwarded-For.
+    expose:
+      - "${PORT:-7080}"
     # SECRET_KEY (y cualquier otro secreto) vive en .env, nunca suelto aquí. Si
     # falta la variable, app.py genera una igualmente y la persiste en
     # /data/secret_key, pero definirla en .env es lo recomendado para controlar
@@ -26,17 +26,26 @@ services:
     env_file:
       - .env
     environment:
+      # Puertos resueltos por docker-up.sh y docker-update.sh (docker-puertos.sh):
+      # .env, luego lo elegido en Administración → HTTPS, luego config.ini. Van
+      # aquí además de en .env porque el valor del panel no está en .env.
+      - PORT=${PORT:-7080}
+      - HTTPS_PORT=${HTTPS_PORT:-7433}
+      # Qué puertos vienen fijados en .env: el panel los muestra bloqueados.
+      - PUERTOS_DE_ENV=${PUERTOS_DE_ENV:-}
       # Las IPs de este servidor en la LAN. Desde dentro del contenedor no se
       # pueden averiguar —solo se ve la IP del puente de Docker, 172.x— y son
-      # justo las que tiene que cubrir el certificado HTTPS. Las exportan
-      # docker-up.sh y docker-update.sh.
+      # justo las que tiene que cubrir el certificado HTTPS.
       - HOST_LAN_IPS=${HOST_LAN_IPS:-}
+      # API de admin del Caddy propio, dentro de la red de Compose: por donde
+      # Administración → HTTPS emite el certificado y enciende o apaga el HTTPS.
+      - CADDY_ADMIN_URL=http://caddy:2019
+      # Nombre de este servicio en la red de Compose: a donde reenvía Caddy.
+      - CADDY_UPSTREAM_HOST=httpwebserver
     healthcheck:
-      # Mismo endpoint que usa docker-update.sh. El script prueba https y http,
-      # porque el esquema depende de si el HTTPS está activado. Con
-      # "restart: unless-stopped", esto hace que un contenedor arriba pero roto
-      # aparezca como unhealthy en "docker compose ps" en vez de aparentar que
-      # todo va bien.
+      # Directo a la app, sin pasar por Caddy: así "unhealthy" aquí señala a la
+      # aplicación y no al proxy. docker-update.sh prueba además el camino
+      # completo a través de Caddy.
       test: ["CMD", "python", "/app/healthcheck.py"]
       interval: 30s
       timeout: 5s
@@ -51,13 +60,73 @@ services:
         max-size: "10m"
         max-file: "5"
     volumes:
-      # Contiene uploads, app.db, secret_key y tls/ (los certificados y la
-      # clave de la CA). Es lo único que hay que respaldar.
+      # Contiene uploads, app.db, secret_key y tls/estado.json (el estado del
+      # HTTPS). Es lo que hay que respaldar, junto con el volumen de Caddy.
       - httpWebServer:/data
       # Monta config.ini para poder cambiar los valores de fábrica sin
       # reconstruir la imagen. Para configurar una instalación concreta usa
       # .env, que además no se versiona.
       - ./config.ini:/app/config.ini:ro
+
+  # ── Proxy: la puerta de entrada, con o sin HTTPS ───────────────────────────
+  # Siempre levantado y siempre es él quien publica los puertos. Con el HTTPS
+  # apagado hace de pasarela en claro; al activarlo desde el panel, la app le
+  # carga por la API de admin una configuración con `tls internal`.
+  #
+  # Propio de este proyecto y no compartido con otros stacks: la app carga la
+  # configuración entera con POST /load, así que un Caddy compartido perdería
+  # los sitios de los demás, y cada proyecto tiene así su propia CA.
+  caddy:
+    container_name: httpWebServer-caddy
+    # Fijada por digest además de por versión: una etiqueta se puede volver a
+    # publicar apuntando a otra imagen, un digest no.
+    image: caddy:2.11.7-alpine@sha256:eb4d35b7452d1ab6171fbdbe8d9275b2301dad6dad92115d91e19fb9b24d510f
+    restart: unless-stopped
+    depends_on:
+      - httpwebserver
+    # --resume recupera la última configuración cargada por la API de admin
+    # (guardada en /config). Sin esto, reiniciar el contenedor volvería al
+    # Caddyfile de arranque y el HTTPS desaparecería hasta que la app volviese a
+    # converger.
+    command: caddy run --config /etc/caddy/Caddyfile --adapter caddyfile --resume
+    mem_limit: 256m
+    pids_limit: 100
+    security_opt:
+      - no-new-privileges:true
+    ports:
+      # HTTP, siempre en claro (también con el HTTPS activo: es el acceso de
+      # rescate si el certificado deja de valer). Sin IP de host: se publica en
+      # todas las interfaces, que es lo que permite entrar desde la LAN.
+      - "${PORT:-7080}:${PORT:-7080}"
+      # HTTPS, en su propio puerto. Antes de activarlo sirve solo una página
+      # fija con el certificado ya emitido, para comprobar cada aparato.
+      - "${HTTPS_PORT:-7433}:${HTTPS_PORT:-7433}"
+    environment:
+      - PORT=${PORT:-7080}
+      - UPSTREAM=httpwebserver
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      # La CA interna y los certificados emitidos. Perderlo obliga a instalar
+      # una CA nueva en todos los aparatos: docker-update.sh copia la CA a
+      # backups/caddy-pki en cada actualización.
+      - caddyData:/data
+      # La configuración cargada en caliente, que es lo que recupera --resume.
+      # Perderla no importa: la app la reaplica al arrancar.
+      - caddyConfig:/config
+    healthcheck:
+      # Por el puerto HTTP, que nunca pasa a TLS: comprueba el camino completo
+      # proxy → aplicación. No por la API de admin, que apunta en el log cada
+      # petición y escondería los POST /load que importan.
+      test: ["CMD-SHELL", "wget -q --spider http://127.0.0.1:$${PORT}/api/health || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
 
 volumes:
   httpWebServer:
@@ -66,7 +135,7 @@ volumes:
     #
     #   1. "docker compose down -v" NO puede borrarlo. Con un volumen gestionado
     #      por Compose, ese comando se lleva por delante todos los archivos
-    #      subidos, la base de datos y los certificados sin preguntar. Aquí
+    #      subidos, la base de datos y el estado del HTTPS sin preguntar. Aquí
     #      Compose se niega, que es lo que uno querría de unos datos que no se
     #      pueden recuperar.
     #   2. Quita el aviso "volume already exists but was not created by Docker
@@ -77,3 +146,13 @@ volumes:
     # admiten mayúsculas, al contrario que los de imagen (ver "image:" arriba).
     external: true
     name: httpWebServer
+  caddyData:
+    # La clave de la CA. NO es external, al contrario que el de arriba, a
+    # propósito: quien actualiza desde la 1.x ejecuta todavía el
+    # docker-update.sh viejo, que no sabe crearlo, y con external el "up"
+    # fallaría y la vuelta atrás también. A cambio, "docker compose down -v" sí
+    # lo borraría (y habría que reinstalar la CA en todos los aparatos): no lo
+    # uses, o restaura antes la copia de backups/caddy-pki.
+    name: httpWebServer-caddy-data
+  caddyConfig:
+    name: httpWebServer-caddy-config

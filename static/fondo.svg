@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="480" height="480" viewBox="0 0 480 480">
+  <!-- Tesela del fondo: pistas de circuito que se repiten. Los extremos de cada
+       pista caen en el borde contrario de la tesela, así que al repetirse las
+       líneas continúan sin cortes visibles. -->
+  <g fill="none" stroke="#1f2a3d" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M0 60h70l40 40v90l30 30h120"/>
+    <path d="M480 60h-50l-30 30v60"/>
+    <path d="M60 0v30l30 30"/>
+    <path d="M60 480v-80l40-40h90"/>
+    <path d="M260 220l40 40v120l30 30h150"/>
+    <path d="M0 410h120l30-30"/>
+    <path d="M300 0v40l-40 40h-60"/>
+    <path d="M300 480v-30"/>
+    <path d="M400 150v70l40 40h40"/>
+    <path d="M0 260h30l30 30v60"/>
+    <path d="M190 360v-50l30-30"/>
+    <path d="M360 300h50l30-30v-70"/>
+  </g>
+  <g fill="#27354d">
+    <circle cx="260" cy="220" r="3"/>
+    <circle cx="400" cy="150" r="3"/>
+    <circle cx="190" cy="360" r="3"/>
+    <circle cx="60" cy="350" r="3"/>
+    <circle cx="200" cy="80" r="3"/>
+    <circle cx="150" cy="380" r="3"/>
+    <circle cx="360" cy="300" r="3"/>
+    <circle cx="440" cy="200" r="3"/>
+    <circle cx="300" cy="450" r="3"/>
+  </g>
+  <g fill="#334766" opacity="0.6">
+    <circle cx="120" cy="140" r="1.5"/>
+    <circle cx="340" cy="120" r="1.5"/>
+    <circle cx="230" cy="420" r="1.5"/>
+    <circle cx="420" cy="380" r="1.5"/>
+  </g>
+</svg>

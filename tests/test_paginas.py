@@ -77,3 +77,29 @@ def test_la_version_del_pie_es_la_misma_que_la_de_health(modulo, cliente):
     del_pie = modulo.__version__
     de_health = cliente.get("/api/health").get_json()["version"]
     assert del_pie == de_health
+
+
+def test_la_portada_lleva_el_buscador_y_los_datos_de_filtrado(modulo):
+    """El buscador filtra en el navegador leyendo atributos data-* de cada
+    fila. Si la plantilla deja de pintarlos, el filtro oculta todo o nada sin
+    ningún error visible."""
+    crear_usuario(modulo, "ana", "contrasena-larga")
+    cliente = modulo.app.test_client()
+    entrar(cliente, "ana", "contrasena-larga")
+    subir(cliente, "foto.png", b"\x89PNG\r\n\x1a\n", visibility="public")
+
+    cuerpo = cliente.get("/").data.decode()
+    for idElemento in ("file-filters", "filtro-nombre", "filtro-tipo", "filtro-visibilidad",
+                       "filtro-uploader", "filtro-orden", "filtro-limpiar", "file-rows"):
+        assert f'id="{idElemento}"' in cuerpo, idElemento
+    assert 'data-nombre="foto.png"' in cuerpo
+    assert 'data-uploader="ana"' in cuerpo
+    assert 'data-size="8"' in cuerpo
+    assert 'data-fecha="' in cuerpo
+    assert '<option value="ana">ana</option>' in cuerpo
+
+
+def test_sin_archivos_no_se_pinta_el_buscador(crear_app):
+    """Con la lista vacía no hay nada que filtrar."""
+    cuerpo = crear_app().app.test_client().get("/").data.decode()
+    assert 'id="file-filters"' not in cuerpo
