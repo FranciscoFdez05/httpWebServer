@@ -239,6 +239,40 @@ copia del paso 3, cuya ruta se imprime.
 
 Para reconstruir sin traer cambios: `./docker-update.sh --sin-pull`.
 
+#### Desde la web
+
+Un administrador puede actualizar desde el desplegable de versión de la barra
+superior: *Comprobar versiones* consulta el `app.py` publicado en la rama
+`main` de GitHub y, si hay una versión más nueva, aparece **Actualizar ahora**.
+El panel va enseñando el paso en curso y recarga la página al terminar.
+
+La web no actualiza nada por sí misma (dentro del contenedor no hay Docker ni
+repositorio, y el script reinicia el propio contenedor). Deja una petición en
+el volumen de datos y la recoge un **vigilante del host**,
+`tools/actualizador/vigilante.sh`, que corre cada minuto desde el crontab de tu
+usuario y ejecuta `./docker-update.sh` con todas sus garantías: copia previa,
+comprobación de arranque y vuelta atrás.
+
+- **Instalación**: automática al ejecutar `./docker-up.sh` o
+  `./docker-update.sh` (sin sudo; necesita `cron` instalado y en marcha). A
+  mano: `sh tools/actualizador/instalar.sh`. Para quitarlo:
+  `sh tools/actualizador/instalar.sh --quitar`.
+- **Requisitos**: los mismos que la actualización a mano. El usuario debe
+  poder usar `docker` sin sudo, el repositorio no puede tener cambios locales y
+  el `git pull` tiene que funcionar sin pedir contraseña (repositorio público
+  por HTTPS o clave SSH sin frase).
+- **Registro**: cada actualización queda en `logs/actualizacion.log`; si
+  falla, el panel muestra el código y las últimas líneas.
+- **Sin vigilante** (no instalado, o sin señales en 5 minutos), el panel lo
+  dice y recuerda el comando por SSH en vez de ofrecer el botón.
+- Solo se ofrece cuando la versión publicada es **mayor** que la instalada:
+  sube `__version__` en `app.py` en cada publicación.
+
+| Variable | Por defecto | Qué hace |
+|---|---|---|
+| `ACTUALIZACION_ESPERA_MINUTOS` | 30 | Cuánto se espera una petición sin recoger o una actualización sin noticias antes de admitir otra. |
+| `ACTUALIZACION_LATIDO_MINUTOS` | 5 | Minutos sin señales para dar el vigilante por ausente. |
+
 ### 🧰 Comandos útiles
 
 ```bash

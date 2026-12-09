@@ -7,3 +7,4 @@ backups/
 *.db
 venv/
 .claude/agent-memory*/
+logs/

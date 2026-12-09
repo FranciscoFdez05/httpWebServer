@@ -54,6 +54,16 @@ que el primer bloque `## [...]` de este fichero es lo que verá quien despliegue
 - **Elegir los puertos HTTP y HTTPS desde el panel.** Se aplican con
   `./docker-up.sh`; los fijados en `.env` salen bloqueados.
 - `docker-update.sh` copia la CA de Caddy a `backups/caddy-pki`.
+- **Actualizar desde la web**: en el desplegable de versión, un administrador
+  puede pulsar *Actualizar ahora* cuando GitHub tiene una versión más nueva, y
+  ver el progreso paso a paso (copia, descarga, construcción, reinicio,
+  comprobación). La web solo deja una petición en el volumen; la ejecuta un
+  vigilante del host (`tools/actualizador/vigilante.sh`, cada minuto desde el
+  crontab del usuario) con `docker-update.sh`, que conserva la copia previa y
+  la vuelta atrás automática. Se instala solo con `./docker-up.sh` o
+  `./docker-update.sh`; el registro queda en `logs/actualizacion.log`.
+  `docker-update.sh` lanzado a mano ya no puede solaparse con uno pedido desde
+  la web.
 - CI: un job que valida el Caddyfile y prueba el ciclo completo (emitir,
   comprobar, activar, desactivar) contra un Caddy de verdad.
 

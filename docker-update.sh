@@ -75,6 +75,34 @@ aviso()  { printf '\n\033[33m%s\033[0m\n' "$*"; }
 error()  { printf '\n\033[31m%s\033[0m\n' "$*" >&2; }
 paso()   { printf '\n\033[36m── %s\033[0m\n' "$*"; }
 
+# ── Botón «Actualizar» de la web ──────────────────────────────────────────────
+# Con FS_DESDE_VIGILANTE lo lanza tools/actualizador/vigilante.sh, que ya tiene
+# el cerrojo y quiere la fase en curso para la barra de progreso de la web. A
+# mano, el cerrojo se coge aquí: una actualización pedida desde la web en mitad
+# de esta pisaría el build, el `up` y la vuelta atrás.
+#
+# Y de paso se instala el vigilante en el crontab, si falta: así basta con
+# actualizar una vez a mano para que las siguientes se puedan hacer desde la
+# web. Si no se puede instalar, se avisa y se sigue: no es motivo para no
+# actualizar.
+fase() { :; }
+if [ -f ./tools/actualizador/canal.sh ]; then
+    . ./tools/actualizador/canal.sh
+    if [ -n "${FS_DESDE_VIGILANTE:-}" ]; then
+        fase() { canal_fase "$@" >/dev/null 2>&1 || true; }
+    else
+        if ! coger_cerrojo "$$"; then
+            error "Ya hay una actualización en marcha, pedida desde la web."
+            echo "  Su salida va a logs/actualizacion.log." >&2
+            exit 1
+        fi
+        trap 'soltar_cerrojo' EXIT
+        trap 'exit 1' INT TERM HUP
+        sh ./tools/actualizador/instalar.sh --silencioso \
+            || aviso "No se pudo instalar el vigilante de actualizaciones: el botón de la web no funcionará."
+    fi
+fi
+
 # git ignorando el bit de ejecución.
 #
 # Un "chmod +x docker-update.sh" —que en Linux hace falta si el fichero llegó
@@ -152,6 +180,7 @@ comprobar_salud() {
 
 # ── 1. Comprobaciones previas ─────────────────────────────────────────────────
 paso "Comprobando el estado local"
+fase comprobando
 
 if ! command -v docker >/dev/null 2>&1; then
     error "docker no está instalado o no está en el PATH."
@@ -222,6 +251,7 @@ fi
 RUTA_BACKUP=""
 if docker compose ps --status running --services 2>/dev/null | grep -qx "$SERVICIO"; then
     paso "Copia de seguridad de la base de datos"
+    fase copia
     RUTA_BACKUP=$(docker compose exec -T -e V="$VERSION_ANTERIOR" "$SERVICIO" python -c '
 import datetime, os, sqlite3, sys
 os.makedirs("/data/backups", exist_ok=True)
@@ -282,6 +312,7 @@ fi
 # ── 3. Traer los cambios ──────────────────────────────────────────────────────
 if [ "$SIN_PULL" -eq 0 ]; then
     paso "Descargando la versión nueva"
+    fase descargando
     git_sin_modos pull --ff-only
 fi
 
@@ -322,6 +353,7 @@ export HOST_LAN_IPS
 docker volume create httpWebServer >/dev/null
 
 paso "Construyendo la imagen ${IMAGEN}:${VERSION_NUEVA}"
+fase construyendo "$VERSION_NUEVA"
 docker compose build
 
 . ./docker-puertos.sh
@@ -329,6 +361,7 @@ resolver_puertos "${IMAGEN}:${VERSION_NUEVA}"
 echo "Puertos: HTTP ${PORT}, HTTPS ${HTTPS_PORT}."
 
 paso "Levantando"
+fase levantando "$VERSION_NUEVA"
 docker compose up -d
 
 # ── 6. Comprobar que arranca de verdad ────────────────────────────────────────
@@ -336,6 +369,7 @@ docker compose up -d
 # 503 si algo falla; esperar aquí distingue «el contenedor está arriba» de «la
 # aplicación funciona».
 paso "Esperando a que responda (hasta ${ESPERA_SALUD}s)"
+fase esperando "$VERSION_NUEVA"
 
 # El límite se cuenta con el reloj, no contando vueltas. Contando vueltas,
 # "hasta 90s" era en realidad "hasta 90 intentos", y un intento que tarda no
@@ -355,6 +389,7 @@ printf '\n'
 
 if [ "$sano" -eq 1 ]; then
     paso "Actualización correcta"
+    fase correcta "$VERSION_NUEVA"
     comprobar_salud || true
     if json_https_activo "$ESTADO_TLS"; then
         printf '\n\nVersión %s en marcha: HTTP en el puerto %s y HTTPS en el %s.\n' \
@@ -372,6 +407,7 @@ fi
 
 # ── 7. Vuelta atrás ───────────────────────────────────────────────────────────
 error "La versión $VERSION_NUEVA no responde tras ${ESPERA_SALUD}s. Volviendo atrás."
+fase volviendo "$VERSION_ANTERIOR"
 
 echo
 echo "Últimas líneas del log:"

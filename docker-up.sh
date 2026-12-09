@@ -72,6 +72,12 @@ resolver_puertos "httpwebserver:$APP_VERSION"
 
 docker compose up -d "$@"
 
+# El vigilante del host es quien atiende el botón «Actualizar» de la web (ver
+# tools/actualizador/). Idempotente; si no se puede instalar, se avisa y la
+# web sigue funcionando, solo que sin ese botón.
+sh ./tools/actualizador/instalar.sh --silencioso \
+    || echo "Aviso: no se pudo instalar el vigilante de actualizaciones (tools/actualizador/instalar.sh)." >&2
+
 # "up -d" vuelve en cuanto crea los contenedores, aunque la app se caiga al
 # segundo. Si no está en marcha, mejor decirlo aquí que dejar que se descubra
 # al abrir la web.

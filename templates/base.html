@@ -30,18 +30,27 @@
         <div class="version-menu">
           <button type="button" class="version-chip" id="version-toggle"
                   aria-expanded="false" aria-controls="version-panel"
-                  data-url="{{ url_for('api_version') }}">v{{ version }}</button>
+                  data-url="{{ url_for('api_version') }}"
+                  data-url-actualizacion="{{ url_for('apiActualizacion') }}">v{{ version }}</button>
           <div class="version-panel" id="version-panel" hidden>
             <div class="version-title">Versión</div>
-            <div class="version-row"><span>Instalada:</span> <strong>{{ version }}</strong></div>
+            <div class="version-row"><span>Instalada:</span> <strong id="version-instalada">{{ version }}</strong></div>
             <div class="version-row"><span>Última publicada:</span>
               <strong id="version-ultima">…</strong>
               <span class="version-estado" id="version-estado" hidden></span></div>
+            {# Con el vigilante del host vivo, el botón deja la petición y él
+               ejecuta docker-update.sh. Sin él, la única vía es por SSH. #}
             <div class="version-aviso" id="version-aviso" hidden>
-              Hay una versión nueva. Esta instalación corre en Docker y no se
-              actualiza sola desde la web: en el servidor, por SSH, ejecuta
-              <code>./docker-update.sh</code>
+              Hay una versión nueva.
+              <button type="button" class="btn version-btn" id="version-actualizar" hidden>Actualizar ahora</button>
+              <span id="version-manual" hidden>
+                El vigilante de actualizaciones del servidor no da señales, así
+                que no se puede actualizar desde aquí. En el servidor, por SSH:
+                <code>./docker-update.sh</code>
+                Eso lo deja instalado y las siguientes ya se podrán hacer desde aquí.
+              </span>
             </div>
+            <div class="version-progreso" id="version-progreso" role="status" aria-live="polite" hidden></div>
             <button type="button" class="btn version-btn" id="version-comprobar">Comprobar versiones</button>
           </div>
         </div>

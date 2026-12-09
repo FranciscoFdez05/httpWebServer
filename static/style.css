@@ -235,6 +235,20 @@ button.version-chip:hover { color: var(--text); border-color: var(--accent); }
 }
 .version-aviso code { display: block; margin-top: 0.3rem; color: var(--text); }
 .version-btn { width: 100%; margin-top: 0.4rem; }
+/* .btn es inline-flex, y eso gana al atributo hidden. */
+.version-btn[hidden] { display: none; }
+.version-aviso #version-manual:not([hidden]) { display: block; margin-top: 0.3rem; }
+.version-progreso {
+  margin: 0.6rem 0;
+  padding: 0.6rem;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  color: var(--text);
+}
+.version-progreso[hidden] { display: none; }
+.version-progreso-ok { border-color: var(--green-dark); color: var(--green); }
+.version-progreso-fallo { border-color: var(--red-dark); color: var(--red); }
+.version-progreso small { display: block; margin-top: 0.3rem; color: var(--text-muted); overflow-wrap: anywhere; }
 
 .topbar nav {
   display: flex;

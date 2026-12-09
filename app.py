@@ -33,6 +33,7 @@ from werkzeug.utils import secure_filename
 from PIL import Image
 from pypdf import PdfReader, PdfWriter
 
+import actualizacion
 import ajustes
 import estado
 import metadatos
@@ -1522,6 +1523,62 @@ def api_version():
         "al_dia": None if ultima is None
                   else _tupla_version(ultima) <= _tupla_version(__version__),
     })
+
+
+# ── Actualizar desde la web ───────────────────────────────────────────────────
+# La web solo deja una petición en el volumen; quien actualiza es el vigilante
+# del host (tools/actualizador/), que ejecuta docker-update.sh. Por qué no lo
+# hace la propia aplicación está en actualizacion.py.
+ACTUALIZACION = actualizacion.CanalActualizacion(
+    os.path.join(DATA_DIR, actualizacion.NOMBRE_DIRECTORIO),
+    actualizacion.Plazos(
+        esperaMaximaS=60 * ajuste_int(
+            "actualizacion", "espera_maxima_minutos", "ACTUALIZACION_ESPERA_MINUTOS", 30),
+        latidoMaximoS=60 * ajuste_int(
+            "actualizacion", "latido_maximo_minutos", "ACTUALIZACION_LATIDO_MINUTOS", 5),
+    ),
+)
+
+
+@app.route("/api/actualizacion", methods=["GET"])
+@login_required
+def apiActualizacion() -> Response:
+    """Estado de la actualización para el desplegable de versión (solo admin)."""
+    if not current_user.is_admin:
+        abort(403)
+    return jsonify({"instalada": __version__, **ACTUALIZACION.estado()})
+
+
+@app.route("/api/actualizacion", methods=["POST"])
+@login_required
+def apiActualizacionSolicitar() -> tuple[Response, int] | Response:
+    """Pide al vigilante del host que actualice a la última versión publicada.
+
+    Solo si GitHub tiene de verdad una versión más nueva: así un clic no
+    reconstruye ni reinicia el servidor para quedarse igual.
+    """
+    if not current_user.is_admin:
+        abort(403)
+
+    ultima = version_publicada(forzar=True)
+    if ultima is None:
+        return jsonify(ok=False, error="No se pudo consultar la versión publicada en GitHub. "
+                                       "Prueba de nuevo en un momento."), 503
+    if _tupla_version(ultima) <= _tupla_version(__version__):
+        return jsonify(ok=False, error=f"Ya estás en la última versión ({__version__})."), 409
+
+    try:
+        estadoCanal = ACTUALIZACION.solicitar(__version__, current_user.username)
+    except actualizacion.ActualizacionEnCurso as exc:
+        return jsonify(ok=False, error=str(exc), **ACTUALIZACION.estado()), 409
+    except actualizacion.VigilanteAusente as exc:
+        return jsonify(ok=False, error=f"{exc} Instálalo en el servidor con "
+                                       "«sh tools/actualizador/instalar.sh»."), 503
+    except OSError:
+        log.exception("No se pudo dejar la petición de actualización")
+        return jsonify(ok=False, error="No se pudo guardar la petición en el volumen de datos."), 500
+
+    return jsonify(ok=True, instalada=__version__, destino=ultima, **estadoCanal)
 
 
 # ── Barra de conexión del pie ─────────────────────────────────────────────────

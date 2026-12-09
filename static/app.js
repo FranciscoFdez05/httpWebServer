@@ -1060,6 +1060,135 @@
       .finally(function () { clearTimeout(temporizador); });
   }
 
+  // ── Actualizar desde el desplegable de versión ─────────────────────────────
+  // La web solo deja la petición: la recoge el vigilante del host en menos de
+  // un minuto y ejecuta docker-update.sh, que va dejando la fase en curso. Aquí
+  // se sondea ese estado mientras dura. A mitad, el servidor se reinicia y las
+  // consultas fallan un rato: eso es lo esperado, no un error.
+  const FASES_ACTUALIZACION = {
+    comprobando: 'Comprobando el servidor…',
+    copia: 'Haciendo copia de seguridad de la base de datos…',
+    descargando: 'Descargando la versión nueva…',
+    construyendo: 'Construyendo la versión nueva (puede tardar unos minutos)…',
+    levantando: 'Reiniciando el servidor…',
+    esperando: 'Esperando a que la versión nueva responda…',
+    correcta: 'Versión nueva en marcha.',
+    volviendo: 'La versión nueva no arrancó: volviendo a la anterior…',
+  };
+  const SONDEO_ACTUALIZACION_MS = 3000;
+
+  function crearPanelActualizacion(url, el) {
+    const versionInicial = el.instalada.textContent.trim();
+    let temporizador = null;
+    // Solo se enseña el resultado de una actualización vista en esta página:
+    // el de una de hace días no le dice nada a quien abre el desplegable.
+    let seguida = false;
+
+    const pintar = function (texto, clase, detalle) {
+      el.progreso.hidden = false;
+      el.progreso.className = 'version-progreso' + (clase ? ' version-progreso-' + clase : '');
+      el.progreso.textContent = texto;
+      if (detalle) {
+        const nota = document.createElement('small');
+        nota.textContent = detalle;
+        el.progreso.appendChild(nota);
+      }
+    };
+
+    const programar = function () {
+      clearTimeout(temporizador);
+      temporizador = setTimeout(refrescar, SONDEO_ACTUALIZACION_MS);
+    };
+
+    const pintarEstado = function (d) {
+      if (d.enMarcha || d.pendiente) {
+        seguida = true;
+        el.actualizar.hidden = true;
+        el.manual.hidden = true;
+        const fase = d.enMarcha && d.fase ? FASES_ACTUALIZACION[d.fase.fase] : null;
+        pintar(d.enMarcha ? (fase || 'Actualizando…')
+          : 'Petición enviada. El servidor la recogerá en menos de un minuto…');
+        programar();
+        return;
+      }
+      if (!seguida || !d.ultimo) return;
+      if (d.ultimo.estado === 'ok' && d.instalada !== versionInicial) {
+        pintar('Actualizado a la versión ' + d.instalada + '. Recargando…', 'ok');
+        setTimeout(function () { window.location.reload(); }, 3000);
+      } else if (d.ultimo.estado === 'ok') {
+        pintar('La actualización terminó, pero sigue en marcha la ' + d.instalada + '.', 'fallo',
+          d.ultimo.detalle);
+      } else if (d.ultimo.estado === 'fallo') {
+        pintar('La actualización falló (código ' + d.ultimo.codigo + '). El servidor sigue con la ' +
+          d.instalada + '. Detalle en logs/actualizacion.log del servidor.', 'fallo', d.ultimo.detalle);
+      }
+      seguida = false;
+    };
+
+    function refrescar() {
+      return fetch(url, {credentials: 'same-origin', cache: 'no-store'})
+        .then(function (r) {
+          if (!r.ok) throw new Error('HTTP ' + r.status);
+          return r.json();
+        })
+        .then(pintarEstado)
+        .catch(function () {
+          // Mientras se sigue una actualización, un fallo es el reinicio.
+          if (!seguida) return;
+          pintar('Reiniciando el servidor…');
+          programar();
+        });
+    }
+
+    const mostrarOpciones = function (d) {
+      el.actualizar.hidden = !d.vigilanteActivo || d.enMarcha || d.pendiente;
+      el.manual.hidden = d.vigilanteActivo;
+      pintarEstado(d);
+    };
+
+    el.actualizar.addEventListener('click', function () {
+      const destino = el.ultima.textContent.trim();
+      if (!window.confirm('Se descargará la versión ' + destino + ', se reconstruirá y se ' +
+          'reiniciará el servidor. Durante unos minutos no se podrá usar. ¿Seguir?')) return;
+      el.actualizar.disabled = true;
+      fetch(url, {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: {'X-CSRFToken': tokenCsrf(), 'Accept': 'application/json'},
+      })
+        .then(function (r) {
+          return r.json().then(function (d) { return {ok: r.ok, d: d}; });
+        })
+        .then(function (res) {
+          if (!res.ok) {
+            pintar(res.d.error || 'No se pudo pedir la actualización.', 'fallo');
+            return;
+          }
+          seguida = true;
+          pintarEstado(res.d);
+        })
+        .catch(function () { pintar('No se pudo contactar con el servidor.', 'fallo'); })
+        .finally(function () { el.actualizar.disabled = false; });
+    });
+
+    return {
+      // Tras saber si hay versión nueva: qué ofrecer y, si hay una
+      // actualización en curso, seguirla.
+      consultar: function () {
+        return fetch(url, {credentials: 'same-origin', cache: 'no-store'})
+          .then(function (r) {
+            if (!r.ok) throw new Error('HTTP ' + r.status);
+            return r.json();
+          })
+          .then(mostrarOpciones)
+          .catch(function () {
+            el.actualizar.hidden = true;
+            el.manual.hidden = false;
+          });
+      },
+    };
+  }
+
   document.addEventListener('DOMContentLoaded', function () {
     // Un flash recién renderizado se muestra solo.
     if (document.getElementById('flash-overlay')) openModal('flash-overlay');
@@ -1142,6 +1271,13 @@
       const estado = document.getElementById('version-estado');
       const aviso = document.getElementById('version-aviso');
       const comprobar = document.getElementById('version-comprobar');
+      const actualizacion = crearPanelActualizacion(vToggle.dataset.urlActualizacion, {
+        instalada: document.getElementById('version-instalada'),
+        ultima: ultima,
+        actualizar: document.getElementById('version-actualizar'),
+        manual: document.getElementById('version-manual'),
+        progreso: document.getElementById('version-progreso'),
+      });
 
       const consultar = function (forzar) {
         ultima.textContent = '…';
@@ -1157,7 +1293,10 @@
             estado.textContent = d.al_dia ? 'Al día' : 'Nueva';
             aviso.hidden = d.al_dia;
           })
-          .catch(function () { ultima.textContent = 'no disponible'; });
+          .catch(function () { ultima.textContent = 'no disponible'; })
+          // Siempre, haya versión nueva o no: si hay una actualización en
+          // curso (pedida desde otra pestaña, por ejemplo) se sigue igual.
+          .finally(function () { actualizacion.consultar(); });
       };
 
       const cerrar = function () {
