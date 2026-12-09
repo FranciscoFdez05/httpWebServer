@@ -1633,6 +1633,36 @@ input[type="number"]:disabled::-webkit-inner-spin-button {
   .panel-main { padding: 1.25rem; }
 }
 
+/* Panel a pantalla fija: cabecera y pie siempre a la vista y el scroll dentro
+   de la sección, como en la portada. Empieza justo donde el panel deja de
+   apilarse; por debajo, o con poca altura, se desplaza la página entera. */
+@media (min-width: 801px) and (min-height: 560px) {
+  body:has(.panel) {
+    height: 100vh;
+    height: 100dvh;
+    overflow: hidden;
+  }
+  body:has(.panel) .container {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    padding-top: 0.75rem;
+    padding-bottom: 0.75rem;
+  }
+  /* La fila necesita el mínimo a 0: con el automático crecería hasta el alto
+     del contenido y .panel lo recortaría en vez de desplazarlo. */
+  .panel {
+    flex: 1;
+    min-height: 0;
+    grid-template-rows: minmax(0, 1fr);
+  }
+  .panel-side, .panel-main { overflow-y: auto; }
+  /* Referencia para las casillas ocultas de los interruptores, que son
+     absolutas: sin ella quedan fuera de este scroll y, al enfocarlas con el
+     teclado, el navegador desplazaría la página y se llevaría la cabecera. */
+  .panel-main { position: relative; }
+}
+
 /* ── Registro de peticiones ──────────────────────────────────────────────── */
 .registro-tabla .col-name a { color: #93c5fd; }
 .registro-filtro { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
