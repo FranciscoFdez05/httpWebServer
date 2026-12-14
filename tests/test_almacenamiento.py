@@ -235,7 +235,9 @@ def test_quitar_metadatos_conserva_la_imagen(modulo):
     crear_usuario(modulo, "ana", "contrasena-larga")
     cliente = modulo.app.test_client()
     entrar(cliente, "ana", "contrasena-larga")
-    subir(cliente, "foto.png", _png_con_metadatos())
+    # Público: este test lee el archivo directamente del disco, y un privado
+    # está cifrado (el caso cifrado se prueba en test_cifrado.py).
+    subir(cliente, "foto.png", _png_con_metadatos(), visibility="public")
 
     cliente.post("/strip_metadata/1")
 
@@ -258,7 +260,7 @@ def test_un_fallo_al_limpiar_no_destruye_el_original(modulo, monkeypatch):
     cliente = modulo.app.test_client()
     entrar(cliente, "ana", "contrasena-larga")
     original = _png_con_metadatos()
-    subir(cliente, "foto.png", original)
+    subir(cliente, "foto.png", original, visibility="public")
 
     with modulo.app.app_context():
         db = modulo.conectar(modulo.DB_PATH)

@@ -4,6 +4,19 @@
   <div class="center-screen">
     <div>
       <h1>Iniciar sesión</h1>
+      {% if aviso_conexion and aviso_conexion.tipo == 'https' %}
+        <p class="flash flash-error">
+          Estás en la conexión sin cifrar y este servidor tiene HTTPS.
+          <a href="{{ aviso_conexion.url }}">Entra por la conexión cifrada</a>
+          para que la contraseña no viaje en claro.
+        </p>
+      {% elif aviso_conexion %}
+        <p class="flash flash-error">
+          Conexión sin cifrar: la contraseña viaja en claro y cualquiera en la
+          misma red puede leerla. El administrador puede activar el HTTPS en
+          <em>Ajustes → Conexión y HTTPS</em>.
+        </p>
+      {% endif %}
       <form method="post" class="form-box">
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
         <label>Usuario

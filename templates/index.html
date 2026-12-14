@@ -11,7 +11,9 @@
     'vista': 'M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8zM12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z',
     'propiedades': 'M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zM12 16v-4M12 8h.01',
     'metadatos': 'M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82zM7 7h.01',
+    'editar': 'M12 20h9M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z',
     'permisos': 'M5 11h14a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2zM7 11V7a5 5 0 0 1 10 0v4',
+    'qr': 'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h3v3h-3zM18 18h3v3h-3zM14 20h1M20 14h1',
     'quitarMetadatos': 'M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82zM6 6l8 8',
     'eliminar': 'M3 6h18M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6M10 11v6M14 11v6'
   } %}
@@ -95,11 +97,38 @@
       <span class="filter-count" id="filtro-cuenta" aria-live="polite"></span>
     </div>
 
+    {# Acciones en lote. Las casillas de las filas están fuera del formulario
+       (en la tabla) y se asocian a él con el atributo form. El servidor vuelve
+       a comprobar el permiso de cada archivo: la casilla solo se pinta en los
+       que se pueden gestionar por comodidad, no como control de acceso. #}
+    {% set hayGestionables = current_user.is_authenticated and (current_user.is_admin
+         or (files | selectattr('uploader_id', 'equalto', current_user.id) | list)) %}
+    {% if hayGestionables %}
+      <form method="post" action="{{ url_for('accionLote') }}" id="lote-form"
+            class="lote-barra hidden" aria-live="polite">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <span id="lote-cuenta">0 seleccionados</span>
+        <select name="accion" id="lote-accion" aria-label="Acción en lote">
+          <option value="public">Hacer públicos</option>
+          <option value="private">Hacer privados</option>
+          <option value="delete">Eliminar</option>
+        </select>
+        <button type="submit" class="btn btn-small">Aplicar</button>
+        <button type="button" class="btn btn-small btn-ghost" id="lote-limpiar">Quitar selección</button>
+      </form>
+    {% endif %}
+
     <div class="table-wrap files-view" id="files-view" data-vista="lista">
       <table class="file-table">
         <thead>
           <tr>
-            <th>Nombre</th>
+            <th>
+              {% if hayGestionables %}
+                <input type="checkbox" class="sel-todos" id="sel-todos"
+                       title="Seleccionar los visibles" aria-label="Seleccionar todos los archivos visibles">
+              {% endif %}
+              Nombre
+            </th>
             <th>Subido por</th>
             <th>Visibilidad</th>
             <th>Fecha</th>
@@ -115,6 +144,10 @@
                 data-size="{{ f.size_bytes or 0 }}"
                 data-fecha="{{ f.uploaded_at }}">
               <td class="col-name">
+                {% if current_user.is_authenticated and (current_user.is_admin or current_user.id == f.uploader_id) %}
+                  <input type="checkbox" class="sel-fichero" name="file_ids" value="{{ f.id }}"
+                         form="lote-form" aria-label="Seleccionar {{ f.original_name }}">
+                {% endif %}
                 {# Etiqueta con la extensión: solo se ve en la vista de bloques. #}
                 <span class="file-ext" aria-hidden="true">{{ f.original_name.rsplit('.', 1)[-1][:4] if '.' in f.original_name else '?' }}</span>
                 <span class="file-name">{{ f.original_name }}</span>
@@ -123,6 +156,8 @@
               <td class="col-vis">
                 {% if f.visibility == 'public' %}
                   <span class="badge badge-public">Público</span>
+                {% elif f.encrypted %}
+                  <span class="badge badge-private" title="Cifrado en disco">{{ icono(iconos.permisos) }}Privado</span>
                 {% else %}
                   <span class="badge badge-private">Privado</span>
                 {% endif %}
@@ -161,6 +196,7 @@
                         data-size="{{ human_size(f.size_bytes) }}"
                         data-mime="{{ f.mime_type }}"
                         data-date="{{ f.uploaded_at[:16].replace('T', ' ') }}"
+                        data-modified="{{ f.modified_at[:16].replace('T', ' ') if f.modified_at else '' }}"
                         title="Propiedades" aria-label="Propiedades">{{ icono(iconos.propiedades) }}</button>
                 {% if exiftool_disponible %}
                   <button type="button" class="btn btn-icon"
@@ -172,6 +208,12 @@
                 {% if puedeGestionar %}
                   <a class="btn btn-icon" href="{{ url_for('file_permissions', file_id=f.id) }}"
                      title="Permisos" aria-label="Permisos">{{ icono(iconos.permisos) }}</a>
+                  <a class="btn btn-icon" href="{{ url_for('editarFichero', file_id=f.id) }}"
+                     title="Editar" aria-label="Editar">{{ icono(iconos.editar) }}</a>
+                  {% if enlaces_qr_activos %}
+                    <a class="btn btn-icon" href="{{ url_for('compartirFichero', file_id=f.id) }}"
+                       title="Enlace QR de descarga" aria-label="Enlace QR de descarga">{{ icono(iconos.qr) }}</a>
+                  {% endif %}
                   {% if supports_metadata_removal(f.original_name, f.mime_type) %}
                     <form method="post" action="{{ url_for('strip_metadata', file_id=f.id) }}"
                           data-confirm="¿Eliminar los metadatos de este archivo?">
@@ -183,7 +225,7 @@
                     <span class="btn btn-icon btn-hueco" aria-hidden="true"></span>
                   {% endif %}
                 {% endif %}
-                {% if current_user.is_authenticated and current_user.is_admin %}
+                {% if puedeGestionar %}
                   <form class="accion-peligrosa" method="post" action="{{ url_for('delete_file', file_id=f.id) }}"
                         data-confirm="¿Eliminar este archivo? No se puede deshacer.">
                     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
@@ -245,6 +287,7 @@
           <tr><td>Tamaño</td><td id="prop-size"></td></tr>
           <tr><td>Tipo</td><td id="prop-mime"></td></tr>
           <tr><td>Fecha de subida</td><td id="prop-date"></td></tr>
+          <tr><td>Última modificación</td><td id="prop-modified"></td></tr>
         </table>
         <h3 class="props-exif-titulo">Metadatos</h3>
         <p class="hint" id="props-exif-estado"></p>

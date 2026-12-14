@@ -61,6 +61,10 @@ AJUSTES_POR_TEST = (
     # cookies y se activa ProxyFix).
     "CADDY_ADMIN_URL", "CADDY_UPSTREAM_HOST", "HTTPS_PORT",
     "PUERTOS_DE_ENV", "HOST_LAN_IPS", "HTTPS_ENABLED",
+    # Sin ella cada instalación de prueba genera su propia data/master_key.
+    "MASTER_KEY",
+    "SHARE_LINKS_ENABLED",
+    "EDIT_MAX_KB",
 )
 
 

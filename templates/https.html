@@ -135,6 +135,22 @@
           no hace falta iniciar sesión. Comprueba que la huella SHA-256 que enseña
           el sistema coincide con la de arriba.
         </p>
+        {% if qr_ca %}
+          <div class="qr-bloque">
+            <img class="qr" src="{{ qr_ca }}" width="222" height="222"
+                 alt="Código QR para descargar la CA en el móvil">
+            <div>
+              <p class="hint">
+                Escanéalo con la cámara del móvil para abrir
+                <code>{{ url_ca }}</code>. La descarga viaja sin cifrar: antes de
+                confiar en la CA, comprueba que la huella SHA-256 que enseña el
+                móvil es exactamente esta:
+              </p>
+              <p class="col-name huella"><code>{{ huella_pares }}</code></p>
+              <p class="hint">Si no coincide, no la instales: alguien en la red la ha cambiado.</p>
+            </div>
+          </div>
+        {% endif %}
 
         <h3>Windows</h3>
         <ol class="hint">
@@ -211,6 +227,16 @@
             La CA se conserva en el volumen de Caddy: al reactivar no hay que
             reinstalarla.
           </p>
+          {% if qr_https %}
+            <div class="qr-bloque">
+              <img class="qr" src="{{ qr_https }}" width="222" height="222"
+                   alt="Código QR para abrir el servidor por HTTPS en el móvil">
+              <p class="hint">
+                Escanéalo con un aparato que ya tenga la CA instalada para entrar
+                por <code>{{ url_https }}</code>.
+              </p>
+            </div>
+          {% endif %}
         {% else %}
           <form method="post">
             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">

@@ -6,6 +6,54 @@ y el versionado es [semántico](https://semver.org/lang/es/).
 `docker-update.sh` imprime la sección de la versión nueva al actualizar, así
 que el primer bloque `## [...]` de este fichero es lo que verá quien despliegue.
 
+## [2.1.0] - 2026-12-14
+
+### Añadido
+- **Cifrado en disco de los archivos privados**: los archivos solo para ti o
+  compartidos con usuarios concretos se guardan cifrados con AES-256-GCM y una
+  clave propia por archivo, envuelta con una clave maestra. Descargar,
+  previsualizar (también adelantar un vídeo), ver y quitar metadatos funciona
+  igual que en claro. Al pasar un archivo a público se descifra en disco, y al
+  volver a privado se cifra. La cuota cuenta el tamaño en claro.
+- **Sincronizar cifrado** (*Engranaje → Usuarios*, solo admin): cifra los
+  archivos privados subidos antes de esta versión y repara los que una caída
+  dejara a medias. Se puede repetir sin riesgo.
+- **Gestión de archivos** desde el botón *Editar* (autor o admin): renombrar,
+  editar archivos de texto en el navegador (hasta `EDIT_MAX_KB`, 1024 KB de
+  fábrica) y reemplazar el contenido por una versión nueva conservando enlaces
+  y permisos. *Propiedades* muestra la fecha de la última modificación.
+- **Acciones en lote**: casillas en la lista para borrar o hacer públicos o
+  privados varios archivos a la vez.
+- **Enlace QR de descarga**: el dueño de un archivo (o el admin) crea un enlace
+  temporal (15 min, 1 h, 24 h o 7 días) para bajarlo en el móvil sin iniciar
+  sesión ni hacerlo público. Se puede revocar, y cae solo al borrar el archivo
+  o al restringir su acceso. El servidor guarda solo una huella del enlace y
+  en los logs aparece como `/s/***`. Se desactiva en *Ajustes → Enlaces QR* o
+  con `SHARE_LINKS_ENABLED=false`.
+- **QR en el panel de HTTPS**: uno para descargar la CA desde el móvil (con la
+  IP de la LAN aunque se entre por `localhost`) y, con el HTTPS activo, otro
+  con la dirección cifrada. La huella de la CA se muestra en pares `AA:BB:…`,
+  como la enseñan Android, iOS y Windows.
+- **El login avisa de la conexión**: por HTTP con el HTTPS activo enlaza a la
+  dirección cifrada; sin HTTPS avisa de que la contraseña viaja en claro.
+- Nuevas variables: `MASTER_KEY`, `EDIT_MAX_KB` y `SHARE_LINKS_ENABLED`.
+- Dependencia nueva: `segno` (generación de los QR).
+
+### Arreglado
+- La vista previa de un archivo cifrado anuncia `Accept-Ranges: bytes` también
+  en la respuesta completa, para que el reproductor sepa que puede adelantar.
+
+### Al actualizar desde la 2.0
+- La base de datos se migra sola al arrancar (columnas `encrypted` y
+  `modified_at`, tabla `share_links`).
+- **Clave maestra**: si no fijas `MASTER_KEY` en `.env`, se genera en
+  `/data/master_key`, dentro del mismo volumen que los archivos. Para que el
+  cifrado proteja de verdad, pásala a `.env` y borra el fichero (ver
+  *Cifrado en disco* en el README). **Si se pierde, los archivos privados no
+  se pueden recuperar**: guarda una copia aparte.
+- Los archivos privados que ya existían siguen en claro hasta pulsar
+  **Sincronizar cifrado**.
+
 ## [2.0.0] - 2026-12-09
 
 ### Cambiado

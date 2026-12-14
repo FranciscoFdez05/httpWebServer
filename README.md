@@ -17,6 +17,18 @@ con un solo comando gracias a Docker.
 - 👁️ **Permisos por archivo**: público (descargable sin iniciar sesión), privado
   solo para ti, o privado compartido con una lista concreta de usuarios. Se puede
   cambiar en cualquier momento desde la vista de permisos.
+- **Gestión de archivos**: el autor de un archivo (y la administración)
+  puede renombrarlo, editar archivos de texto en el navegador, reemplazar su
+  contenido por una versión nueva conservando enlaces y permisos, y borrarlo.
+  Desde la lista se pueden seleccionar varios para borrarlos o hacerlos
+  públicos o privados de una vez. Todo respeta la cuota, la reserva de disco
+  y el cifrado de los archivos privados.
+- **Cifrado en disco de los archivos privados**: todo archivo privado (solo
+  para ti o compartido con usuarios concretos) se guarda cifrado con
+  AES-256-GCM y una clave propia por archivo. Quien se lleve el disco o una
+  copia de `uploads/` sin la clave maestra solo ve bytes aleatorios. Descargar,
+  previsualizar (incluido adelantar un vídeo), ver y quitar metadatos funciona
+  igual que con uno en claro. Ver [Cifrado en disco](#cifrado-en-disco).
 - 📤 **Subidas sin límite de tamaño ni de tiempo** por defecto: el tope real lo
   pone tu disco. Se pueden subir varios archivos a la vez. Si lo expones fuera
   de la LAN puedes poner un límite por subida y una cuota por usuario
@@ -33,6 +45,10 @@ con un solo comando gracias a Docker.
 - **Visor de metadatos** con ExifTool para cualquier tipo de archivo (EXIF,
   GPS, XMP, QuickTime, PDF...), agrupados y con filtro. Lo puede usar quien
   pueda descargar el archivo.
+- **Enlace QR de descarga**: el dueño de un archivo (o el admin) crea un
+  enlace temporal (15 min, 1 h, 24 h o 7 días) y lo enseña como QR para
+  bajarlo en el móvil sin iniciar sesión y sin hacerlo público. Se puede
+  revocar, y cae solo si se borra el archivo o se le quita el acceso a alguien.
 - 🛡️ **Seguridad**: protección CSRF en todos los formularios, contraseñas
   hasheadas con política mínima, bloqueo por intentos fallidos de login,
   cabeceras de seguridad (CSP sin `unsafe-inline`, HSTS con un proxy TLS para
@@ -58,7 +74,7 @@ con un solo comando gracias a Docker.
 
 Si prefieres ejecutarlo sin Docker, necesitas Python 3 y las dependencias de
 [`requirements.txt`](requirements.txt) (Flask, Flask-Login, Flask-WTF, Pillow,
-pypdf y waitress).
+pypdf, waitress y segno, que genera los QR del panel de HTTPS).
 
 ## 📦 Guía de instalación ⚙️
 ---
@@ -131,10 +147,15 @@ cuenta de administrador. A partir de ahí ya puedes iniciar sesión.
 | Ver los archivos en lista o en bloques | Botones de vista junto a **Subir archivo** (se recuerda en el navegador) |
 | Subir archivos y elegir su visibilidad | Botón **Subir archivo** de la portada |
 | Cambiar quién puede ver un archivo ya subido | Botón **Permisos** de su fila |
+| Renombrar, editar un texto o subir una versión nueva | Botón **Editar** de su fila (autor o admin) |
+| Borrar un archivo | Botón **Eliminar** de su fila (autor o admin) |
+| Borrar o cambiar la visibilidad de varios a la vez | Casillas de la lista → barra de acciones que aparece encima |
+| Pasar un archivo al móvil con un QR, sin iniciar sesión allí | Botón **Enlace QR** de su fila |
 | Ver un archivo sin descargarlo | Botón **Vista previa** |
 | Ver los metadatos de un archivo (ExifTool) | Botón **Metadatos** o sección *Metadatos* de **Propiedades** |
 | Limpiar los metadatos de una imagen o PDF | Botón **Quitar metadatos** |
 | Crear usuarios o resetear contraseñas | Engranaje → **Usuarios** (solo admin) |
+| Cifrar los archivos privados subidos antes del cifrado | Engranaje → **Usuarios** → **Sincronizar cifrado** (solo admin) |
 | Ver qué peticiones hace cada dirección IP | Engranaje → **Registro** (solo admin) |
 | Bloquear o desbloquear una IP o una red | Engranaje → **Bloqueos** (solo admin) |
 | Certificado HTTPS, puertos y diagnóstico | Engranaje → **Conexión y HTTPS** (solo admin) |
@@ -198,15 +219,18 @@ Los ajustes principales:
 | Puerto HTTP | `PORT` | `7080` | Siempre en claro (también se elige en el panel) |
 | Puerto HTTPS | `HTTPS_PORT` | `7433` | El del Caddy propio (también se elige en el panel) |
 | Clave de sesión | `SECRET_KEY` | (se genera) | Firma cookies y tokens CSRF |
+| Clave maestra del cifrado | `MASTER_KEY` | (se genera en `/data/master_key`) | Cifra los archivos privados. **Si se pierde, se pierden los archivos privados** |
 | Proxy ajeno con TLS para todo | `BEHIND_PROXY` | `false` | Cookies `Secure` siempre + HSTS + IP real. **No** para el Caddy propio |
 | Límite por subida | `MAX_UPLOAD_MB` | `0` (sin límite) | Frenar subidas enormes |
 | Sin límite en la LAN | `LAN_SIN_LIMITE` | `true` | El límite por subida solo se aplica desde fuera |
 | Cuota por usuario | `USER_QUOTA_MB` | `0` (sin cuota) | Repartir el disco |
 | Reserva de disco | `MIN_FREE_DISK_MB` | `1024` | Que el volumen no se llene del todo |
 | Longitud mínima de contraseña | `MIN_PASSWORD_LENGTH` | `12` | Política de contraseñas |
+| Tope del editor de texto | `EDIT_MAX_KB` | `1024` | Tamaño máximo de un archivo para editarlo en el navegador; los mayores se pueden reemplazar |
 | *(los cinco anteriores se cambian mejor desde **Ajustes**)* | | | |
 | Forzar HTTP | `HTTPS_ENABLED` | (sin fijar) | `false` deja a Caddy solo en claro aunque el HTTPS esté activo |
 | Intentos antes de bloquear | `LOGIN_MAX_ATTEMPTS` | `10` | Frenar la fuerza bruta |
+| Enlaces QR de descarga | `SHARE_LINKS_ENABLED` | `true` | `false` desactiva el botón y anula al momento los enlaces existentes (también en **Ajustes**) |
 | Ruta de exiftool | `EXIFTOOL_PATH` | `exiftool` | Botón **Metadatos** y **Propiedades**. La imagen Docker ya lo trae; sin él el botón no aparece y Propiedades lo avisa |
 
 **Datos** → volumen Docker `httpWebServer`, montado en `/data` dentro del contenedor
@@ -216,6 +240,81 @@ el estado del HTTPS). Sobrevive a `docker compose down` y a reconstruir la
 imagen. La **CA del HTTPS** vive en el volumen `httpWebServer-caddy-data`, del
 contenedor de Caddy: no uses `docker compose down -v`, que lo borraría y te
 obligaría a reinstalar la CA en todos los aparatos.
+
+### Cifrado en disco
+
+Los archivos privados se guardan cifrados; los públicos, en claro (cualquiera
+puede descargarlos, cifrarlos no protegería nada). Al cambiar un archivo de
+privado a público se descifra en disco, y al revés se cifra.
+
+**Qué protege y qué no.** Protege los archivos si alguien se lleva el disco,
+el volumen o una copia de `/data/uploads` **sin la clave maestra**. No protege
+de quien controle el servidor en marcha: la aplicación tiene la clave para
+poder servir los archivos, y el administrador puede descargar cualquier
+archivo, como siempre.
+
+**La clave maestra.** Si no fijas `MASTER_KEY` en `.env`, se genera la primera
+vez en `/data/master_key`, en el mismo volumen que los archivos: así funciona
+sin configurar nada, pero entonces quien se lleve el volumen entero se lleva
+también la clave. Para que proteja de verdad, ponla en `.env` (fuera del
+volumen) y borra `/data/master_key` **después** de comprobar que el servidor
+arranca con ella (el registro muestra al arrancar la misma *huella de la clave*
+que antes):
+
+```bash
+docker compose exec httpwebserver cat /data/master_key   # copia el valor a MASTER_KEY en .env
+./docker-up.sh
+docker compose logs httpwebserver | grep huella           # debe coincidir con la anterior
+docker compose exec httpwebserver rm /data/master_key
+```
+
+**Si pierdes la clave maestra, los archivos privados no se pueden recuperar.**
+No se puede rotar ni cambiar: guarda una copia en un sitio seguro y distinto
+de las copias de seguridad de los datos. Si el servidor arranca con una clave
+distinta, esos archivos dan error al descargarse, pero no se modifican.
+
+**Archivos subidos antes del cifrado.** Siguen en claro hasta que un
+administrador pulse **Sincronizar cifrado** en *Engranaje → Usuarios*. Esa
+acción deja cada archivo en disco como dice su visibilidad y repara el estado
+si una caída dejó alguno a medias. Se puede repetir sin riesgo.
+
+**Detalles.** Cifrado de sobre: una clave aleatoria por archivo, envuelta con
+la maestra y guardada en la cabecera del propio archivo. El contenido va en
+bloques de 1 MiB con AES-256-GCM, autenticados uno a uno, así que una
+modificación o un truncado se detectan, y un rango de un vídeo solo descifra
+los bloques que toca. La cuota cuenta el tamaño en claro. Ver los metadatos o
+quitarlos usa una copia en claro temporal dentro de `/data/uploads` que se
+borra al terminar; si el proceso muere antes, la borra el barrido de arranque.
+
+### Enlaces QR de descarga
+
+Para bajar un archivo en otro aparato sin iniciar sesión en él ni hacerlo
+público. Pulsa **Enlace QR** en la fila del archivo, elige cuánto dura el
+enlace (15 minutos, 1 hora, 24 horas o 7 días) y escanea el QR. El móvil
+abre una página con el nombre, el tamaño y la caducidad, y desde ahí se
+descarga o, si el tipo lo permite, se ve en el navegador.
+
+- **Quién puede crearlos**: el dueño del archivo y el administrador, igual que
+  con los permisos. A quien solo se le ha compartido un archivo no puede
+  sacarlo fuera con un enlace.
+- **Dirección dentro del QR**: la que tienes en la barra del navegador. Si has
+  entrado por `localhost`, que en el móvil no sirve, se usa la IP de la red
+  local; con el HTTPS activo se ofrecen también sus nombres. Si hay varias,
+  se elige en un desplegable.
+- **Solo se ve una vez**: el servidor guarda una huella SHA-256 del enlace, no
+  el enlace. Al salir de la página el QR ya no se puede volver a mostrar. Si
+  lo pierdes, revócalo y crea otro.
+- **Cuándo deja de valer**: al caducar, al revocarlo en la misma página, al
+  borrar el archivo, si el archivo desaparece del disco y si en **Permisos**
+  se restringe el acceso (de público a privado, o quitando a algún usuario).
+  Ampliar el acceso no lo anula.
+- **Desactivarlos**: *Ajustes → Enlaces QR* o `SHARE_LINKS_ENABLED=false`. Los
+  enlaces que ya existen dejan de funcionar al momento.
+
+Quien tenga el enlace puede descargar el archivo hasta que caduque: trátalo
+como una llave. El enlace no aparece completo en los logs ni en el registro
+de peticiones (se escribe como `/s/***`). Con el HTTPS activo, usa la
+dirección `https://` para que no viaje en claro por la red.
 
 ### 🔄 Actualizar una instalación en marcha
 
@@ -325,14 +424,20 @@ Todo se hace en **Ajustes → Conexión y HTTPS**, por orden:
    sirve solo una página de prueba.
 2. **Descargar la CA e instalarla** en cada PC y móvil. La página trae las
    instrucciones de Windows, Android, iPhone, macOS y Linux, y la huella
-   SHA-256 para comprobar que es la buena. Desde el móvil puedes abrir
-   directamente `http://<ip>:7080/ca.crt`, sin iniciar sesión.
+   SHA-256 para comprobar que es la buena. Desde el móvil, **escanea el QR**
+   del panel: abre `http://<ip>:7080/ca.crt` sin iniciar sesión (si estás en
+   el propio servidor, el QR lleva la IP de la LAN y no `localhost`). Esa
+   descarga viaja sin cifrar, así que antes de confiar en la CA compara la
+   huella que enseña el móvil con la del panel, que sale en pares `AA:BB:…`
+   como la muestran Android, iOS y Windows: si no coincide, no la instales.
 3. **Comprobar en este aparato.** El navegador abre una conexión cifrada al
    puerto HTTPS: si se completa sin aviso, ese aparato se fía del certificado.
    Hazlo en cada uno antes de activar.
 4. **Activar.** Se aplica al momento, sin reiniciar. Desde ahí entra por
    `https://<ip>:7433`. El `http://<ip>:7080` **sigue funcionando** en claro,
-   como acceso de rescate si algún día el certificado deja de valer.
+   como acceso de rescate si algún día el certificado deja de valer. Con el
+   HTTPS activo, el panel enseña un segundo QR con la dirección cifrada para
+   abrirla en los aparatos que ya tienen la CA.
 
 El botón **Ejecutar diagnóstico** comprueba desde el servidor, paso a paso: que
 Caddy responde, que hay certificado y CA, que el certificado valida **nombre a
@@ -347,6 +452,9 @@ Detalles que evitan los tropiezos habituales:
   Ajustes de confianza de certificados* («Caddy Local Authority»).
 - **Si cambia la IP del servidor**, entra por la nueva y pulsa *Reemitir*: se firma
   con la misma CA, así que **no** hay que reinstalar nada en los aparatos.
+- **El login avisa de la conexión**: si entras por HTTP con el HTTPS activo,
+  enlaza a la dirección cifrada; si no hay HTTPS, avisa de que la contraseña
+  viaja en claro.
 - **Desactivar el HTTPS no borra la CA**: reactivarlo no obliga a repetir la
   instalación en todos lados.
 - **Las sesiones de HTTP y de HTTPS son independientes**: con los dos puertos a

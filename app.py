@@ -15,7 +15,9 @@ import tempfile
 import time
 import urllib.request
 import uuid
+from contextlib import ExitStack, contextmanager
 from datetime import datetime, timedelta, timezone
+from urllib.parse import urlsplit
 
 from flask import (
     Config as ConfigBase, Flask, Request as PeticionBase, request, redirect,
@@ -37,15 +39,19 @@ from pypdf import PdfReader, PdfWriter
 import accesos
 import actualizacion
 import ajustes
+import cifrado
+import enlaces
 import estado
+import gestion
 import metadatos
+import qr
 import tls
 
 # Versión del código. Es la única fuente: docker-update.sh la lee de aquí
 # para etiquetar la imagen que construye (porfolio de imágenes etiquetadas =
 # poder volver atrás en segundos) y /api/health la devuelve para saber qué
 # versión está realmente en marcha, no cuál crees que desplegaste.
-__version__ = "2.0.0"
+__version__ = "2.1.0"
 
 # Explicit allowlist of MIME types that are safe to render inline (never
 # includes text/html, xml, or svg, which could execute script if previewed
@@ -133,6 +139,15 @@ HTTPS_PORT = ajuste_int("server", "https_port", "HTTPS_PORT", tls.PUERTO_HTTPS_P
 EXIFTOOL_PATH = ajuste("metadata", "exiftool", "EXIFTOOL_PATH", metadatos.EJECUTABLE_POR_DEFECTO)
 EXIFTOOL_DISPONIBLE = metadatos.disponible(EXIFTOOL_PATH)
 
+# Tamaño máximo, en KB, de un archivo que se puede editar como texto desde el
+# navegador. El contenido viaja entero en el formulario y se pinta en un
+# <textarea>: por encima de un par de MB el navegador se arrastra.
+EDIT_MAX_KB_POR_DEFECTO = 1024
+EDIT_MAX_KB = ajuste_int("server", "edit_max_kb", "EDIT_MAX_KB", EDIT_MAX_KB_POR_DEFECTO)
+if EDIT_MAX_KB <= 0:
+    log.warning("EDIT_MAX_KB debe ser mayor que 0; se usa %s", EDIT_MAX_KB_POR_DEFECTO)
+    EDIT_MAX_KB = EDIT_MAX_KB_POR_DEFECTO
+
 # ── Ajustes que se cambian desde la web ───────────────────────────────────────
 # Límites de subida y política de acceso viven en ajustes.py y se leen en cada
 # petición, no aquí: son los que el administrador puede cambiar desde
@@ -164,6 +179,11 @@ def intentos_maximos_login():
 
 def ventana_login_minutos():
     return ajustes.valor("login_window_minutes", DATA_DIR)
+
+
+def enlaces_qr_activos() -> bool:
+    """Si están permitidos los enlaces temporales de descarga (Ajustes)."""
+    return ajustes.valor("share_links_enabled", DATA_DIR)
 
 
 # ── Red local ─────────────────────────────────────────────────────────────────
@@ -217,6 +237,16 @@ def es_de_la_lan(ip):
 # verdad (nada del código lista este directorio, pero un punto delante lo deja
 # claro para quien mire el volumen).
 PREFIJO_TEMPORAL = ".subiendo-"
+# Copias en claro de un archivo cifrado, solo mientras exiftool, Pillow o
+# pypdf las necesitan. Se borran al terminar; si el proceso muere antes, las
+# recoge el barrido de arranque igual que a los temporales de subida.
+PREFIJO_DESCIFRADO = ".descifrado-"
+# Temporal de la limpieza de metadatos. Con el cifrado puede contener un
+# archivo privado en claro, así que también entra en el barrido.
+PREFIJO_LIMPIEZA = ".limpiando_"
+PREFIJOS_HUERFANOS = (
+    PREFIJO_TEMPORAL, PREFIJO_DESCIFRADO, PREFIJO_LIMPIEZA, cifrado.PREFIJO_TEMPORAL,
+)
 
 
 class PeticionConSubidaDirecta(PeticionBase):
@@ -277,7 +307,7 @@ def limpiar_temporales_huerfanos():
     except OSError:
         return
     for nombre in nombres:
-        if not nombre.startswith(PREFIJO_TEMPORAL):
+        if not nombre.startswith(PREFIJOS_HUERFANOS):
             continue
         camino = os.path.join(UPLOAD_DIR, nombre)
         try:
@@ -386,6 +416,12 @@ if not _secret_key:
         with open(_secret_key_path, "w") as f:
             f.write(_secret_key)
 app.secret_key = _secret_key
+
+# Clave maestra del cifrado de archivos privados (ver cifrado.py). Se carga al
+# importar, antes del fork de gunicorn (--preload), así que todos los workers
+# comparten la misma. Si es inválida, el arranque falla a propósito: seguir
+# con otra dejaría ilegible todo lo ya cifrado.
+CLAVE_MAESTRA = cifrado.cargarClaveMaestra(DATA_DIR, os.environ.get("MASTER_KEY"))
 
 # Detrás de un proxy con TLS, sin esto request.remote_addr sería siempre la IP
 # del proxy: el log de acceso no distinguiría a nadie y el bloqueo por intentos
@@ -592,7 +628,7 @@ def log_request(response):
         "%s %s %s -> %s (%s, %.0f ms)",
         request.remote_addr,
         request.method,
-        request.full_path.rstrip("?"),
+        enlaces.rutaSinToken(request.full_path.rstrip("?")),
         response.status_code,
         user,
         took_ms,
@@ -617,7 +653,7 @@ def guardarEnRegistro(response: Response, duracionMs: float) -> None:
         ip=ip_cliente(),
         usuario=current_user.username if current_user.is_authenticated else "",
         metodo=request.method,
-        ruta=request.path,
+        ruta=enlaces.rutaSinToken(request.path),
         codigo=response.status_code,
         duracionMs=round(duracionMs),
     )
@@ -710,6 +746,7 @@ def init_db():
         """
     )
     db.executescript(accesos.ESQUEMA)
+    db.executescript(enlaces.ESQUEMA)
     existing_columns = {row["name"] for row in db.execute("PRAGMA table_info(files)")}
     added_metadata_columns = False
     if "size_bytes" not in existing_columns:
@@ -718,6 +755,14 @@ def init_db():
     if "mime_type" not in existing_columns:
         db.execute("ALTER TABLE files ADD COLUMN mime_type TEXT NOT NULL DEFAULT 'application/octet-stream'")
         added_metadata_columns = True
+    if "encrypted" not in existing_columns:
+        # Los archivos anteriores están en claro: 0 es cierto para todos. Los
+        # privados se cifran después desde Administración, cuando se decida.
+        db.execute("ALTER TABLE files ADD COLUMN encrypted INTEGER NOT NULL DEFAULT 0")
+    # Fecha del último cambio de contenido (editar o reemplazar). NULL en los
+    # archivos que nunca se han modificado: no hay una fecha real que poner.
+    if "modified_at" not in existing_columns:
+        db.execute("ALTER TABLE files ADD COLUMN modified_at TEXT")
     if added_metadata_columns:
         for row in db.execute("SELECT id, original_name, stored_name FROM files"):
             file_path = os.path.join(UPLOAD_DIR, row["stored_name"])
@@ -851,6 +896,181 @@ def borrar_de_disco(stored_name):
     except OSError as exc:
         log.warning("No se pudo borrar %s: %s", ruta, exc)
         return False
+
+
+# ── Cifrado en disco ──────────────────────────────────────────────────────────
+# Regla: un archivo privado (solo yo o compartido con usuarios concretos) está
+# cifrado en disco; uno público, en claro. La columna `encrypted` dice cómo
+# está y es la que consultan la descarga y la vista previa.
+
+def debe_cifrarse(visibility: str) -> bool:
+    """Si un archivo con esa visibilidad debe estar cifrado en disco."""
+    return visibility == "private"
+
+
+def poner_cifrado_en_disco(stored_name: str, cifrar: bool) -> bool:
+    """Deja el archivo en disco cifrado o en claro, mirando cómo está DE VERDAD.
+
+    No se fía de la columna `encrypted`: si el proceso murió entre sustituir
+    el archivo y confirmar la fila, las dos no coinciden, y la cabecera
+    autenticada es la única fuente fiable. Por eso también sirve para
+    reparar ese desajuste.
+
+    Args:
+        stored_name: Nombre del archivo en el directorio de subidas.
+        cifrar: True para cifrarlo, False para dejarlo en claro.
+
+    Returns:
+        True si hubo que transformar el archivo.
+
+    Raises:
+        cifrado.ArchivoCorrupto: Si parece cifrado pero no con esta clave
+            maestra; no se toca, porque cifrarlo otra vez lo enterraría y
+            descifrarlo es imposible.
+        OSError: Si falla la escritura; el original queda intacto.
+    """
+    ruta = os.path.join(UPLOAD_DIR, stored_name)
+    if not os.path.exists(ruta):
+        # Sin archivo no hay nada que transformar; la descarga ya da 404.
+        return False
+    yaCifrado = cifrado.esCifradoValido(ruta, CLAVE_MAESTRA)
+    if not yaCifrado and cifrado.tieneCabecera(ruta):
+        raise cifrado.ArchivoCorrupto(
+            "El archivo está cifrado con otra clave maestra o está dañado."
+        )
+    if yaCifrado == cifrar:
+        return False
+    if cifrar:
+        cifrado.cifrarEnSitio(ruta, CLAVE_MAESTRA)
+    else:
+        cifrado.descifrarEnSitio(ruta, CLAVE_MAESTRA)
+    return True
+
+
+@contextmanager
+def copia_en_claro(row):
+    """Ruta legible en claro del archivo, para herramientas que leen de disco.
+
+    Si el archivo no está cifrado es su propia ruta. Si lo está, una copia
+    descifrada temporal en el directorio de subidas (no en /tmp, que puede
+    ser otro disco y sobrevivir a la petición) que se borra al salir. Lleva
+    la extensión original porque exiftool la usa para reconocer algunos
+    formatos.
+    """
+    ruta = os.path.join(UPLOAD_DIR, row["stored_name"])
+    if not row["encrypted"]:
+        yield ruta
+        return
+    extension = os.path.splitext(row["original_name"])[1]
+    descriptor, temporal = tempfile.mkstemp(
+        dir=UPLOAD_DIR, prefix=PREFIJO_DESCIFRADO, suffix=extension
+    )
+    os.close(descriptor)
+    try:
+        cifrado.descifrarArchivo(ruta, temporal, CLAVE_MAESTRA)
+        yield temporal
+    finally:
+        try:
+            os.remove(temporal)
+        except OSError as exc:
+            # El barrido de arranque la recoge; se avisa porque es contenido
+            # privado en claro.
+            log.warning("No se pudo borrar la copia en claro %s: %s", temporal, exc)
+
+
+def enviar_descifrado(row, as_attachment: bool, mimetype: str | None = None) -> Response:
+    """Respuesta con el contenido descifrado, con soporte de rangos.
+
+    send_file con un objeto fichero no conoce su tamaño y no atendería Range
+    (los vídeos no se podrían adelantar), así que el tamaño se fija a mano y
+    luego se aplica make_conditional, que con un lector con seek solo
+    descifra los bloques del rango pedido.
+
+    Args:
+        row: Fila de `files`.
+        as_attachment: Descarga (True) o vista en línea (False).
+        mimetype: Tipo a enviar; None lo deduce del nombre original.
+    """
+    ruta = os.path.join(UPLOAD_DIR, row["stored_name"])
+    try:
+        lector = cifrado.LectorDescifrado(ruta, CLAVE_MAESTRA)
+    except FileNotFoundError:
+        abort(404)
+    except cifrado.ArchivoCorrupto as exc:
+        log.error("No se puede descifrar %s: %s", row["stored_name"], exc.mensaje)
+        abort(500)
+    try:
+        response = send_file(
+            lector,
+            mimetype=mimetype,
+            as_attachment=as_attachment,
+            download_name=row["original_name"] if as_attachment else None,
+            conditional=False,
+            etag=False,
+            last_modified=os.path.getmtime(ruta),
+        )
+        response.content_length = lector.tamano
+        # make_conditional solo pone Accept-Ranges en las respuestas 206; sin
+        # él en la 200 completa, el reproductor no sabe que puede adelantar.
+        response.headers["Accept-Ranges"] = "bytes"
+        return response.make_conditional(
+            request, accept_ranges=True, complete_length=lector.tamano
+        )
+    except BaseException:
+        lector.close()
+        raise
+
+
+def sincronizar_cifrado(db) -> dict[str, int]:
+    """Pone cada archivo en disco como dice su visibilidad y repara la columna.
+
+    Es la acción de Administración para cifrar los archivos privados subidos
+    antes de que existiera el cifrado, y también arregla cualquier desajuste
+    que haya dejado una caída a media operación. Confirma archivo a archivo:
+    si se corta a la mitad, lo hecho se conserva y repetirla continúa.
+
+    Returns:
+        Recuento: cifrados, descifrados, corregidos (solo la columna),
+        faltan (sin archivo en disco) y fallidos.
+    """
+    resultado = {"cifrados": 0, "descifrados": 0, "corregidos": 0, "faltan": 0, "fallidos": 0}
+    filas = db.execute("SELECT id, stored_name, visibility, encrypted FROM files").fetchall()
+    for row in filas:
+        if not os.path.exists(os.path.join(UPLOAD_DIR, row["stored_name"])):
+            resultado["faltan"] += 1
+            continue
+        cifrar = debe_cifrarse(row["visibility"])
+        try:
+            transformado = poner_cifrado_en_disco(row["stored_name"], cifrar)
+        except (cifrado.ErrorCifrado, OSError) as exc:
+            log.error("Sincronizar cifrado: %s: %s", row["stored_name"], exc)
+            resultado["fallidos"] += 1
+            continue
+        if transformado:
+            resultado["cifrados" if cifrar else "descifrados"] += 1
+        elif bool(row["encrypted"]) != cifrar:
+            resultado["corregidos"] += 1
+        if bool(row["encrypted"]) != cifrar:
+            db.execute(
+                "UPDATE files SET encrypted = ? WHERE id = ?", (int(cifrar), row["id"])
+            )
+            db.commit()
+    log.info("Sincronización del cifrado: %s", resultado)
+    return resultado
+
+
+def estado_cifrado(db) -> dict[str, int]:
+    """Cuántos archivos hay cifrados y cuántos privados quedan en claro."""
+    fila = db.execute(
+        """
+        SELECT
+            COALESCE(SUM(encrypted = 1), 0) AS cifrados,
+            COALESCE(SUM(visibility = 'private' AND encrypted = 0), 0) AS pendientes,
+            COALESCE(SUM(visibility != 'private' AND encrypted = 1), 0) AS sobrantes
+        FROM files
+        """
+    ).fetchone()
+    return dict(fila)
 
 
 def human_size(num_bytes):
@@ -990,6 +1210,7 @@ def template_helpers():
         is_previewable=is_previewable,
         supports_metadata_removal=supports_metadata_removal,
         exiftool_disponible=EXIFTOOL_DISPONIBLE,
+        enlaces_qr_activos=enlaces_qr_activos(),
         min_password_length=longitud_minima_password(),
         # Se pinta en el pie de todas las páginas. Saber a simple vista qué
         # versión está sirviendo evita la duda de si una actualización llegó a
@@ -1002,6 +1223,29 @@ def template_helpers():
 def index():
     files = visible_files_for_current_user()
     return render_template("index.html", files=files)
+
+
+def _aviso_conexion() -> dict | None:
+    """Aviso del login sobre el cifrado de la conexión.
+
+    Returns:
+        {"tipo": "https", "url": ...} si el HTTPS está activo y se ha entrado
+        por el puerto en claro; {"tipo": "claro"} si no hay HTTPS; None si la
+        conexión ya va cifrada.
+    """
+    if request.is_secure:
+        return None
+    # origenHttps solo usa el Host si es un nombre o una IP válidos: el
+    # cliente lo escribe y acaba en un enlace de la página.
+    origenHttps = TLS.origenHttps(tls.hostSinPuerto(request.host))
+    if origenHttps:
+        return {"tipo": "https", "url": origenHttps + url_for("login")}
+    return {"tipo": "claro"}
+
+
+def _pagina_login() -> str:
+    """El formulario de login con el aviso de conexión que corresponda."""
+    return render_template("login.html", aviso_conexion=_aviso_conexion())
 
 
 @app.route("/login", methods=["GET", "POST"])
@@ -1023,7 +1267,7 @@ def login():
                 f"{max(1, espera // 60)} minuto(s).",
                 "error",
             )
-            return render_template("login.html"), 429
+            return _pagina_login(), 429
 
         username = request.form.get("username", "").strip()
         password = request.form.get("password", "")
@@ -1039,7 +1283,7 @@ def login():
         # El mismo mensaje tanto si el usuario no existe como si la contraseña
         # falla: distinguirlos le diría a un atacante qué nombres son válidos.
         flash("Usuario o contraseña incorrectos.", "error")
-    return render_template("login.html")
+    return _pagina_login()
 
 
 @app.route("/logout")
@@ -1142,15 +1386,28 @@ def upload():
                         "Borra algún archivo antes de subir más."
                     )
                     break
+
+            # Se cifra después de las comprobaciones (un rechazo no gasta el
+            # trabajo) y size_bytes sigue siendo el tamaño en claro: es el que
+            # ve el usuario y el que cuenta para su cuota.
+            encrypted = debe_cifrarse(visibility)
+            if encrypted:
+                try:
+                    cifrado.cifrarEnSitio(dest_path, CLAVE_MAESTRA)
+                except OSError as exc:
+                    log.error("No se pudo cifrar %s: %s", stored_name, exc)
+                    borrar_de_disco(stored_name)
+                    interrumpido = f"«{original_name}» no se pudo cifrar en el servidor."
+                    break
             # Never trust the client-supplied Content-Type for the stored mime_type:
             # it drives what gets rendered inline in the browser (see is_previewable),
             # so it must be derived server-side from the filename instead.
             mime_type = mimetypes.guess_type(original_name)[0] or "application/octet-stream"
 
             cur = db.execute(
-                "INSERT INTO files (original_name, stored_name, uploader_id, visibility, uploaded_at, size_bytes, mime_type) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?)",
-                (original_name, stored_name, current_user.id, visibility, uploaded_at, size_bytes, mime_type),
+                "INSERT INTO files (original_name, stored_name, uploader_id, visibility, uploaded_at, size_bytes, mime_type, encrypted) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (original_name, stored_name, current_user.id, visibility, uploaded_at, size_bytes, mime_type, int(encrypted)),
             )
             file_id = cur.lastrowid
             count += 1
@@ -1196,9 +1453,12 @@ def download(file_id, nombre=None):
         abort(404)
     if not can_access_file(row):
         abort(403)
-    response = send_from_directory(
-        UPLOAD_DIR, row["stored_name"], as_attachment=True, download_name=row["original_name"]
-    )
+    if row["encrypted"]:
+        response = enviar_descifrado(row, as_attachment=True)
+    else:
+        response = send_from_directory(
+            UPLOAD_DIR, row["stored_name"], as_attachment=True, download_name=row["original_name"]
+        )
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["Content-Security-Policy"] = CSP_FICHEROS
     return response
@@ -1214,9 +1474,12 @@ def preview(file_id):
         abort(403)
     if not is_previewable(row["mime_type"]):
         abort(415)
-    response = send_from_directory(
-        UPLOAD_DIR, row["stored_name"], as_attachment=False, mimetype=row["mime_type"]
-    )
+    if row["encrypted"]:
+        response = enviar_descifrado(row, as_attachment=False, mimetype=row["mime_type"])
+    else:
+        response = send_from_directory(
+            UPLOAD_DIR, row["stored_name"], as_attachment=False, mimetype=row["mime_type"]
+        )
     response.headers["X-Content-Type-Options"] = "nosniff"
     # La CSP de las páginas dejaría que este contenido —subido por un usuario—
     # cargara recursos del propio origen. Aquí la respuesta ES el fichero, así
@@ -1246,7 +1509,29 @@ def file_permissions(file_id):
         selected_users = request.form.getlist("shared_users")
         visibility = "public" if visibility_choice == "public" else "private"
 
-        db.execute("UPDATE files SET visibility = ? WHERE id = ?", (visibility, file_id))
+        # Primero el disco y después la base de datos: si cifrar o descifrar
+        # falla, el archivo queda como estaba (sustitución atómica) y los
+        # permisos no se tocan, así que nunca hay un público cifrado ni, sobre
+        # todo, un privado en claro.
+        encrypted = debe_cifrarse(visibility)
+        try:
+            poner_cifrado_en_disco(row["stored_name"], encrypted)
+        except (cifrado.ErrorCifrado, OSError) as exc:
+            log.error("Cambio de permisos de %s: %s", row["stored_name"], exc)
+            flash("No se pudieron cambiar los permisos: fallo al cifrar o descifrar el archivo.", "error")
+            return redirect(url_for("index"))
+        compartidosAntes = {
+            r["user_id"]
+            for r in db.execute("SELECT user_id FROM file_shares WHERE file_id = ?", (file_id,))
+        }
+        compartidosDespues = {
+            int(uid) for uid in selected_users
+            if uid.isdigit() and int(uid) != row["uploader_id"]
+        } if visibility == "private" and visibility_choice == "private_select" else set()
+        db.execute(
+            "UPDATE files SET visibility = ?, encrypted = ? WHERE id = ?",
+            (visibility, int(encrypted), file_id),
+        )
         # Los permisos individuales se reescriben por completo en cada guardado:
         # así desmarcar a alguien le retira el acceso.
         db.execute("DELETE FROM file_shares WHERE file_id = ?", (file_id,))
@@ -1257,8 +1542,17 @@ def file_permissions(file_id):
                         "INSERT OR IGNORE INTO file_shares (file_id, user_id) VALUES (?, ?)",
                         (file_id, int(uid)),
                     )
+        # En la misma transacción que los permisos: o se cierra el acceso y
+        # caen los enlaces, o no cambia ninguna de las dos cosas.
+        revocados = 0
+        if enlaces.seRestringeAcceso(row["visibility"], compartidosAntes,
+                                     visibility, compartidosDespues):
+            revocados = enlaces.RepositorioEnlaces(db).revocarDeFichero(file_id)
         db.commit()
         flash("Permisos actualizados correctamente.", "success")
+        if revocados:
+            flash(f"Se han revocado {revocados} enlace(s) QR: el acceso al archivo "
+                  "se ha restringido.", "success")
         return redirect(url_for("index"))
 
     users = db.execute(
@@ -1281,6 +1575,190 @@ def file_permissions(file_id):
         shared_ids=shared_ids,
         current_choice=current_choice,
     )
+
+
+# ── Enlaces temporales de descarga (QR) ───────────────────────────────────────
+# Quien puede cambiar los permisos de un archivo crea un enlace que lo descarga
+# sin sesión hasta que caduca. La lógica y la seguridad del token están en
+# enlaces.py; aquí solo se comprueban permisos y se pintan las páginas.
+
+def _fila_para_enlaces(file_id: int) -> sqlite3.Row:
+    """Archivo cuyos enlaces va a gestionar el usuario actual.
+
+    Raises:
+        NotFound: Función desactivada en Ajustes o archivo inexistente.
+        Forbidden: El usuario no puede gestionar el archivo.
+    """
+    if not enlaces_qr_activos():
+        abort(404)
+    row = get_db().execute("SELECT * FROM files WHERE id = ?", (file_id,)).fetchone()
+    if not row:
+        abort(404)
+    if not _can_manage_file(row):
+        abort(403)
+    return row
+
+
+def _origenes_para_qr() -> list[str]:
+    """Orígenes con los que otro aparato puede llegar al servidor.
+
+    El de la petición (si su Host es válido: lo escribe el cliente), los
+    nombres del certificado si el HTTPS está activo, y las IPs de la LAN que
+    calculan los scripts del host. enlaces.opcionesDeOrigen quita los de
+    loopback, que en el móvil apuntarían al propio móvil.
+    """
+    validos = tls.normalizarNombres([_host_actual()])
+    origenActual = None
+    if validos:
+        try:
+            puerto = urlsplit(request.host_url).port
+        except ValueError:
+            puerto = None
+        puerto = puerto or (443 if request.scheme == "https" else 80)
+        origenActual = tls.origen(request.scheme, validos[0], puerto)
+    otros = []
+    if TLS.httpsActivo():
+        otros.extend(
+            tls.origen("https", nombre, TLS.config.puertoHttps)
+            for nombre in TLS.almacen.leer()["nombres"] if not nombre.startswith("*.")
+        )
+    otros.extend(tls.origen("http", ip, TLS.config.puertoHttp) for ip in TLS.config.lanIps)
+    return enlaces.opcionesDeOrigen(origenActual, otros)
+
+
+def _pagina_compartir(row: sqlite3.Row, nuevo: dict | None = None) -> str:
+    """Página de gestión de los enlaces de un archivo."""
+    vigentes = enlaces.RepositorioEnlaces(get_db()).vigentesDeFichero(row["id"], ahora())
+    return render_template(
+        "share.html",
+        file=row,
+        vigentes=vigentes,
+        nuevo=nuevo,
+        caducidades=enlaces.ETIQUETAS_CADUCIDAD,
+        caducidad_por_defecto=enlaces.CADUCIDAD_POR_DEFECTO,
+    )
+
+
+@app.route("/share/<int:file_id>", methods=["GET", "POST"])
+@login_required
+def compartirFichero(file_id: int) -> str | Response:
+    """Lista los enlaces vigentes de un archivo y crea uno nuevo con su QR.
+
+    El POST pinta la página directamente, sin redirigir: el token en claro solo
+    existe en esta respuesta, y llevarlo a la siguiente petición obligaría a
+    guardarlo en la sesión, que viaja en una cookie firmada pero legible.
+    """
+    row = _fila_para_enlaces(file_id)
+    if request.method == "GET":
+        return _pagina_compartir(row)
+
+    try:
+        creado = enlaces.RepositorioEnlaces(get_db()).crear(
+            file_id, current_user.id, request.form.get("caducidad", ""), ahora()
+        )
+    except enlaces.CaducidadNoValida:
+        flash("Elige una de las caducidades de la lista.", "error")
+        return redirect(url_for("compartirFichero", file_id=file_id))
+    log.info("Enlace temporal %s del archivo %s creado por %s; caduca %s",
+             creado.id, file_id, current_user.username, creado.expiraEn.isoformat())
+
+    ruta = url_for("enlacePublico", token=creado.token)
+    opciones = [
+        {"origen": origen, "url": origen + ruta, "qr": qr.qrDataUri(origen + ruta)}
+        for origen in _origenes_para_qr()
+    ]
+    return _pagina_compartir(row, {"expira": creado.expiraEn.isoformat(), "opciones": opciones})
+
+
+@app.route("/share/<int:file_id>/revoke/<int:link_id>", methods=["POST"])
+@login_required
+def revocarEnlace(file_id: int, link_id: int) -> Response:
+    """Revoca un enlace de un archivo antes de que caduque."""
+    _fila_para_enlaces(file_id)
+    if enlaces.RepositorioEnlaces(get_db()).revocar(link_id, file_id):
+        log.info("Enlace temporal %s del archivo %s revocado por %s",
+                 link_id, file_id, current_user.username)
+        flash("Enlace revocado: ya no se puede usar.", "success")
+    else:
+        flash("Ese enlace ya no existía o había caducado.", "error")
+    return redirect(url_for("compartirFichero", file_id=file_id))
+
+
+def _fila_de_enlace(token: str) -> sqlite3.Row:
+    """Archivo al que da acceso un enlace vigente.
+
+    Todo lo que no es un enlace utilizable da el mismo 404, sea un token
+    inventado, caducado, revocado o con la función desactivada: distinguirlos
+    solo le diría algo a quien está probando enlaces.
+
+    Si el archivo ya no está en el disco se revocan sus enlaces, que no
+    volverán a servir.
+
+    Raises:
+        NotFound: En cualquiera de esos casos.
+    """
+    if not enlaces_qr_activos():
+        abort(404)
+    db = get_db()
+    repositorio = enlaces.RepositorioEnlaces(db)
+    fila = repositorio.vigentePorToken(token, ahora())
+    if fila is None:
+        abort(404)
+    if not os.path.exists(os.path.join(UPLOAD_DIR, fila["stored_name"])):
+        revocados = repositorio.revocarDeFichero(fila["id"])
+        db.commit()
+        log.warning("El archivo %s (%s) no está en el disco; %s enlace(s) revocado(s)",
+                    fila["id"], fila["stored_name"], revocados)
+        abort(404)
+    return fila
+
+
+def _enviar_fichero(row: sqlite3.Row, as_attachment: bool,
+                    mimetype: str | None = None) -> Response:
+    """Respuesta con el contenido del archivo, descifrándolo si hace falta.
+
+    Mismas cabeceras que /download y /preview: la respuesta ES contenido subido
+    por un usuario y no debe poder cargar nada.
+    """
+    if row["encrypted"]:
+        response = enviar_descifrado(row, as_attachment=as_attachment, mimetype=mimetype)
+    else:
+        response = send_from_directory(
+            UPLOAD_DIR, row["stored_name"], as_attachment=as_attachment,
+            download_name=row["original_name"] if as_attachment else None,
+            mimetype=mimetype,
+        )
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["Content-Security-Policy"] = CSP_FICHEROS
+    return response
+
+
+@app.route("/s/<token>")
+def enlacePublico(token: str) -> Response:
+    """Página intermedia del enlace: qué es, cuánto ocupa y cuándo caduca.
+
+    No descarga sola: así se ve qué se va a bajar, y los previsualizadores de
+    enlaces de las apps de mensajería no se traen el archivo entero.
+    """
+    fila = _fila_de_enlace(token)
+    respuesta = app.make_response(render_template("enlace.html", file=fila, token=token))
+    respuesta.headers["X-Robots-Tag"] = "noindex, nofollow"
+    return respuesta
+
+
+@app.route("/s/<token>/descargar")
+def enlaceDescargar(token: str) -> Response:
+    """Descarga del archivo de un enlace vigente."""
+    return _enviar_fichero(_fila_de_enlace(token), as_attachment=True)
+
+
+@app.route("/s/<token>/ver")
+def enlaceVer(token: str) -> Response:
+    """Vista previa en línea, solo para tipos de la lista segura."""
+    fila = _fila_de_enlace(token)
+    if not is_previewable(fila["mime_type"]):
+        abort(415)
+    return _enviar_fichero(fila, as_attachment=False, mimetype=fila["mime_type"])
 
 
 @app.route("/strip_metadata/<int:file_id>", methods=["POST"])
@@ -1307,11 +1785,16 @@ def strip_metadata(file_id):
     # y el mensaje de error llegaba cuando ya no había nada que salvar.
     # Mismo directorio porque os.replace solo es atómico dentro de un sistema de
     # ficheros, y /tmp puede estar en otro.
-    tmp_fd, tmp_path = tempfile.mkstemp(dir=UPLOAD_DIR, prefix=".limpiando_")
+    tmp_fd, tmp_path = tempfile.mkstemp(dir=UPLOAD_DIR, prefix=PREFIJO_LIMPIEZA)
     os.close(tmp_fd)
+    # Si el archivo está cifrado, Pillow y pypdf trabajan sobre una copia en
+    # claro que se borra al terminar, y el resultado se vuelve a cifrar antes
+    # de sustituir al original.
+    copias = ExitStack()
     try:
+        origen = copias.enter_context(copia_en_claro(row))
         if ext in IMAGE_EXTENSIONS:
-            with Image.open(file_path) as image:
+            with Image.open(origen) as image:
                 formato = image.format
                 data = list(image.getdata())
                 clean_image = Image.new(image.mode, image.size)
@@ -1322,13 +1805,16 @@ def strip_metadata(file_id):
                 # destino, y el temporal no tiene ninguna.
                 clean_image.save(tmp_path, format=formato)
         else:
-            reader = PdfReader(file_path)
+            reader = PdfReader(origen)
             writer = PdfWriter()
             for page in reader.pages:
                 writer.add_page(page)
             writer.add_metadata({})
             with open(tmp_path, "wb") as f:
                 writer.write(f)
+        new_size = os.path.getsize(tmp_path)
+        if row["encrypted"]:
+            cifrado.cifrarEnSitio(tmp_path, CLAVE_MAESTRA)
         os.replace(tmp_path, file_path)
     except Exception as exc:
         log.warning("Fallo al limpiar metadatos de %s: %s", row["stored_name"], exc)
@@ -1342,8 +1828,9 @@ def strip_metadata(file_id):
             "error",
         )
         return redirect(url_for("index"))
+    finally:
+        copias.close()
 
-    new_size = os.path.getsize(file_path)
     db.execute("UPDATE files SET size_bytes = ? WHERE id = ?", (new_size, file_id))
     db.commit()
     flash("Metadatos eliminados correctamente.", "success")
@@ -1370,9 +1857,12 @@ def ver_metadatos(file_id: int) -> tuple[Response, int] | Response:
         abort(404)
     if not can_access_file(row):
         abort(403)
-    ruta = os.path.join(UPLOAD_DIR, row["stored_name"])
     try:
-        resultado = metadatos.leerMetadatos(ruta, ejecutable=EXIFTOOL_PATH)
+        with copia_en_claro(row) as ruta:
+            resultado = metadatos.leerMetadatos(ruta, ejecutable=EXIFTOOL_PATH)
+    except cifrado.ErrorCifrado as exc:
+        log.error("Metadatos de %s: %s", row["stored_name"], exc.mensaje)
+        return jsonify(error=exc.mensaje), 422
     except metadatos.ExiftoolNoDisponible as exc:
         return jsonify(error=exc.mensaje), 503
     except metadatos.LecturaFallida as exc:
@@ -1389,16 +1879,366 @@ def ver_metadatos(file_id: int) -> tuple[Response, int] | Response:
 @app.route("/delete/<int:file_id>", methods=["POST"])
 @login_required
 def delete_file(file_id):
-    if not current_user.is_admin:
-        abort(403)
+    # Autor o administración, como el resto de acciones sobre un archivo.
+    row = ficheroGestionable(file_id)
     db = get_db()
-    row = db.execute("SELECT * FROM files WHERE id = ?", (file_id,)).fetchone()
-    if not row:
-        abort(404)
     db.execute("DELETE FROM files WHERE id = ?", (file_id,))
     db.commit()
     borrar_de_disco(row["stored_name"])
+    log.info("Archivo %s borrado por %s", file_id, current_user.username)
     flash("Archivo eliminado.", "success")
+    return redirect(url_for("index"))
+
+
+# ── Gestión de archivos: renombrar, editar, reemplazar y lotes ────────────────
+# Todo lo puede hacer el autor del archivo o la administración, con el mismo
+# criterio que los permisos y la limpieza de metadatos (_can_manage_file).
+# size_bytes es siempre el tamaño en claro, como en la subida: es el que ve el
+# usuario y el que cuenta para su cuota.
+
+def ficheroGestionable(fileId: int) -> sqlite3.Row:
+    """Fila del archivo si quien pide puede gestionarlo.
+
+    Args:
+        fileId: Id del archivo.
+
+    Returns:
+        La fila de `files`.
+
+    Raises:
+        NotFound: 404 si no existe.
+        Forbidden: 403 si no es del usuario y no es administración.
+    """
+    row = get_db().execute("SELECT * FROM files WHERE id = ?", (fileId,)).fetchone()
+    if not row:
+        abort(404)
+    if not _can_manage_file(row):
+        abort(403)
+    return row
+
+
+def bytesDeUsuario(userId: int) -> int:
+    """Bytes (en claro) que ocupan todos los archivos de un usuario."""
+    return get_db().execute(
+        "SELECT COALESCE(SUM(size_bytes), 0) AS total FROM files WHERE uploader_id = ?",
+        (userId,),
+    ).fetchone()["total"]
+
+
+def comprobarEspacioDe(row: sqlite3.Row, nuevoBytes: int, libreFinalMb: float | None) -> None:
+    """Aplica la cuota del AUTOR y la reserva de disco a un cambio de tamaño.
+
+    La cuota es la del autor y no la de quien edita: si la administración
+    amplía un archivo ajeno, ese espacio lo sigue ocupando el autor.
+
+    Raises:
+        gestion.ErrorGestion: Si el cambio no cabe.
+    """
+    cuota = cuota_usuario_mb()
+    gestion.comprobarEspacio(
+        anteriorBytes=row["size_bytes"],
+        nuevoBytes=nuevoBytes,
+        usadoBytes=bytesDeUsuario(row["uploader_id"]) if cuota > 0 else 0,
+        cuotaMb=cuota,
+        libreFinalMb=libreFinalMb,
+        reservaMb=disco_reservado_mb(),
+    )
+
+
+def maxBytesEditables() -> int:
+    """Tope en bytes del editor de texto."""
+    return EDIT_MAX_KB * 1024
+
+
+def leerTextoDe(row: sqlite3.Row) -> tuple[str, bytes]:
+    """Contenido en claro de un archivo para el editor, descifrándolo si hace falta.
+
+    Se descifra en memoria con el lector por bloques y no con copia_en_claro:
+    así el texto privado nunca toca el disco sin cifrar.
+
+    Raises:
+        gestion.ErrorGestion: Si falta, está dañado o no es texto editable.
+    """
+    ruta = os.path.join(UPLOAD_DIR, row["stored_name"])
+    try:
+        abrir = (cifrado.LectorDescifrado(ruta, CLAVE_MAESTRA) if row["encrypted"]
+                 else open(ruta, "rb"))
+        with abrir as flujo:
+            return gestion.leerTexto(flujo, maxBytesEditables())
+    except FileNotFoundError as exc:
+        raise gestion.ErrorGestion("El archivo no está en el disco del servidor.") from exc
+    except cifrado.ErrorCifrado as exc:
+        log.error("No se puede descifrar %s para editarlo: %s", row["stored_name"], exc.mensaje)
+        raise gestion.ErrorGestion(exc.mensaje) from exc
+
+
+def cifradorSiHaceFalta(row: sqlite3.Row):
+    """Paso que cifra un temporal antes de sustituir al original, si el
+    archivo está cifrado; None si va en claro."""
+    if not row["encrypted"]:
+        return None
+    return lambda ruta: cifrado.cifrarEnSitio(ruta, CLAVE_MAESTRA)
+
+
+def marcarModificado(fileId: int, sizeBytes: int) -> None:
+    """Registra el nuevo tamaño y la fecha de modificación, y confirma."""
+    db = get_db()
+    db.execute(
+        "UPDATE files SET size_bytes = ?, modified_at = ? WHERE id = ?",
+        (sizeBytes, ahora().isoformat(), fileId),
+    )
+    db.commit()
+
+
+@app.route("/edit/<int:file_id>", methods=["GET"])
+@login_required
+def editarFichero(file_id: int):
+    """Página de edición: renombrar, editor de texto y reemplazar contenido."""
+    row = ficheroGestionable(file_id)
+    contenido = None
+    motivo = gestion.motivoNoEditable(
+        row["original_name"], row["mime_type"], row["size_bytes"], maxBytesEditables()
+    )
+    if motivo is None:
+        try:
+            contenido, _ = leerTextoDe(row)
+        except gestion.ErrorGestion as error:
+            motivo = error.mensaje
+    return render_template(
+        "editar.html",
+        file=row,
+        contenido=contenido,
+        motivo_no_editable=motivo,
+        edit_max_kb=EDIT_MAX_KB,
+        extension=gestion.extension(row["original_name"]),
+    )
+
+
+@app.route("/rename/<int:file_id>", methods=["POST"])
+@login_required
+def renombrarFichero(file_id: int):
+    """Cambia el nombre visible y, con él, el tipo MIME.
+
+    El nombre en disco no cambia: es un identificador interno y renombrarlo
+    abriría una ventana en la que una descarga en curso no lo encontraría.
+    """
+    row = ficheroGestionable(file_id)
+    destino = url_for("editarFichero", file_id=file_id)
+    propuesto = request.form.get("nombre", "").strip()
+    try:
+        nuevoNombre = gestion.nombreValido(propuesto)
+    except gestion.ErrorGestion as error:
+        flash(error.mensaje, "error")
+        return redirect(destino)
+    if nuevoNombre == row["original_name"]:
+        flash("El nombre no ha cambiado.", "success")
+        return redirect(destino)
+
+    db = get_db()
+    db.execute(
+        "UPDATE files SET original_name = ?, mime_type = ? WHERE id = ?",
+        (nuevoNombre, gestion.mimeDeNombre(nuevoNombre), file_id),
+    )
+    db.commit()
+    log.info("Archivo %s renombrado por %s: %r -> %r", file_id,
+             current_user.username, row["original_name"], nuevoNombre)
+    if nuevoNombre != propuesto:
+        flash(f"Nombre cambiado a «{nuevoNombre}» (se han sustituido caracteres no permitidos).", "success")
+    else:
+        flash("Nombre cambiado correctamente.", "success")
+    return redirect(destino)
+
+
+@app.route("/edit/<int:file_id>", methods=["POST"])
+@login_required
+def guardarTexto(file_id: int):
+    """Guarda el contenido del editor de texto, cifrado si el archivo lo está."""
+    row = ficheroGestionable(file_id)
+    destino = url_for("editarFichero", file_id=file_id)
+    try:
+        motivo = gestion.motivoNoEditable(
+            row["original_name"], row["mime_type"], row["size_bytes"], maxBytesEditables()
+        )
+        if motivo:
+            raise gestion.ErrorGestion(motivo)
+        # Se relee el original: hace falta para conservar sus saltos de línea,
+        # y de paso confirma que sigue siendo texto editable.
+        _, original = leerTextoDe(row)
+        datos = gestion.textoParaGuardar(request.form.get("contenido", ""), original)
+        if datos == original:
+            flash("No había cambios que guardar.", "success")
+            return redirect(destino)
+        if len(datos) > maxBytesEditables():
+            raise gestion.ErrorGestion(f"El texto supera el máximo editable ({EDIT_MAX_KB} KB).")
+        libre = espacio_libre_mb()
+        delta = len(datos) - row["size_bytes"]
+        comprobarEspacioDe(row, len(datos), None if libre is None else libre - delta / gestion.MB)
+    except gestion.ErrorGestion as error:
+        flash(error.mensaje, "error")
+        return redirect(destino)
+
+    try:
+        # PREFIJO_LIMPIEZA y no el de subida: el temporal tiene el texto en
+        # claro hasta que se cifra, y ese prefijo es uno de los que recoge el
+        # barrido de arranque si el proceso muere a mitad.
+        nuevoTamano = gestion.escribirAtomico(
+            UPLOAD_DIR, row["stored_name"], datos, PREFIJO_LIMPIEZA, cifradorSiHaceFalta(row)
+        )
+    except (OSError, cifrado.ErrorCifrado) as exc:
+        log.error("No se pudo guardar el archivo %s: %s", file_id, exc)
+        flash("No se pudo guardar el archivo. El original no se ha modificado.", "error")
+        return redirect(destino)
+    marcarModificado(file_id, nuevoTamano)
+    log.info("Archivo %s editado por %s (%s bytes)", file_id, current_user.username, nuevoTamano)
+    flash("Cambios guardados.", "success")
+    return redirect(destino)
+
+
+@app.route("/replace/<int:file_id>", methods=["POST"])
+@login_required
+def reemplazarFichero(file_id: int):
+    """Sustituye el contenido por un archivo subido, conservando id, nombre,
+    permisos, cifrado y enlaces.
+
+    Se exige la misma extensión: el nombre (y con él el tipo MIME que decide la
+    vista previa) se conserva, y un PNG guardado como «informe.pdf» rompería
+    la vista previa y confundiría a quien lo descargue.
+    """
+    row = ficheroGestionable(file_id)
+    destino = url_for("editarFichero", file_id=file_id)
+    archivo = request.files.get("file")
+    if not archivo or not archivo.filename:
+        flash("Debes seleccionar un archivo.", "error")
+        return redirect(destino)
+    esperada = gestion.extension(row["original_name"])
+    if gestion.extension(secure_filename(archivo.filename)) != esperada:
+        flash("El archivo nuevo debe tener la misma extensión que el actual: "
+              f"{esperada or '(sin extensión)'}", "error")
+        return redirect(destino)
+
+    rutaTemporal = os.path.join(UPLOAD_DIR, f"{PREFIJO_TEMPORAL}{uuid.uuid4().hex}")
+    try:
+        guardar_subida(archivo, rutaTemporal)
+        nuevoTamano = os.path.getsize(rutaTemporal)
+        # El temporal ya ocupa su sitio en el disco medido; al sustituir al
+        # original se libera lo que ocupaba este.
+        libre = espacio_libre_mb()
+        comprobarEspacioDe(
+            row, nuevoTamano,
+            None if libre is None else libre + row["size_bytes"] / gestion.MB,
+        )
+        # Se cifra ANTES de ocupar el nombre definitivo: un archivo privado
+        # no puede quedar en claro ni un instante con su nombre real.
+        if row["encrypted"]:
+            cifrado.cifrarEnSitio(rutaTemporal, CLAVE_MAESTRA)
+        os.replace(rutaTemporal, os.path.join(UPLOAD_DIR, row["stored_name"]))
+    except gestion.ErrorGestion as error:
+        _borrarTemporal(rutaTemporal)
+        flash(error.mensaje, "error")
+        return redirect(destino)
+    except (OSError, cifrado.ErrorCifrado) as exc:
+        _borrarTemporal(rutaTemporal)
+        log.error("No se pudo reemplazar el archivo %s: %s", file_id, exc)
+        flash("No se pudo reemplazar el archivo. El original no se ha modificado.", "error")
+        return redirect(destino)
+    marcarModificado(file_id, nuevoTamano)
+    log.info("Archivo %s reemplazado por %s (%s bytes)", file_id, current_user.username, nuevoTamano)
+    flash("Contenido reemplazado correctamente.", "success")
+    return redirect(destino)
+
+
+def _borrarTemporal(ruta: str) -> None:
+    try:
+        os.remove(ruta)
+    except FileNotFoundError:
+        pass
+    except OSError as exc:
+        # El barrido de arranque lo recogerá: lleva un prefijo de temporal.
+        log.warning("No se pudo borrar el temporal %s: %s", ruta, exc)
+
+
+def _cambiarVisibilidadEnLote(db, filas: list[sqlite3.Row], visibility: str) -> tuple[int, int]:
+    """Cambia la visibilidad archivo a archivo: disco primero, fila después.
+
+    Mismo orden que la pantalla de permisos: si cifrar o descifrar falla, ese
+    archivo se queda como estaba y se cuenta como fallido, sin parar el resto.
+    Los usuarios con acceso individual no se tocan.
+
+    Returns:
+        Cambiados y fallidos.
+    """
+    encrypted = debe_cifrarse(visibility)
+    repositorio = enlaces.RepositorioEnlaces(db)
+    cambiados = fallidos = 0
+    for fila in filas:
+        try:
+            poner_cifrado_en_disco(fila["stored_name"], encrypted)
+        except (cifrado.ErrorCifrado, OSError) as exc:
+            log.error("Lote: no se pudo cambiar la visibilidad de %s: %s", fila["stored_name"], exc)
+            fallidos += 1
+            continue
+        db.execute(
+            "UPDATE files SET visibility = ?, encrypted = ? WHERE id = ?",
+            (visibility, int(encrypted), fila["id"]),
+        )
+        # Los compartidos no cambian, así que solo se restringe el acceso al
+        # pasar de público a privado; entonces caen sus enlaces QR.
+        if enlaces.seRestringeAcceso(fila["visibility"], (), visibility, ()):
+            repositorio.revocarDeFichero(fila["id"])
+        # Confirmado archivo a archivo: el disco ya cambió, y una caída a
+        # mitad del lote no debe dejar las filas anteriores sin reflejarlo.
+        db.commit()
+        cambiados += 1
+    return cambiados, fallidos
+
+
+@app.route("/bulk", methods=["POST"])
+@login_required
+def accionLote():
+    """Borra o cambia la visibilidad de varios archivos a la vez.
+
+    Los archivos que el usuario no puede gestionar (o que ya no existen) se
+    saltan y se cuentan, en vez de rechazar el lote entero: la selección se
+    hace sobre una lista que pudo cambiar desde que se pintó.
+    """
+    try:
+        accion = gestion.accionDeLote(request.form.get("accion", ""))
+        ids = gestion.idsDeFormulario(request.form.getlist("file_ids"))
+    except gestion.ErrorGestion as error:
+        flash(error.mensaje, "error")
+        return redirect(url_for("index"))
+
+    db = get_db()
+    marcas = ",".join("?" * len(ids))
+    # Una consulta para todos en vez de una por id.
+    filas = db.execute(f"SELECT * FROM files WHERE id IN ({marcas})", ids).fetchall()
+    gestionables = [fila for fila in filas if _can_manage_file(fila)]
+    omitidos = len(ids) - len(gestionables)
+    if not gestionables:
+        flash("No tienes permiso sobre ninguno de los archivos seleccionados.", "error")
+        return redirect(url_for("index"))
+
+    fallidos = 0
+    if accion == gestion.ACCION_BORRAR:
+        idsValidos = [fila["id"] for fila in gestionables]
+        db.execute(f"DELETE FROM files WHERE id IN ({','.join('?' * len(idsValidos))})", idsValidos)
+        db.commit()
+        # Del disco solo después del commit: si la base de datos fallara, los
+        # archivos seguirían enteros y con su fila.
+        for fila in gestionables:
+            borrar_de_disco(fila["stored_name"])
+        mensaje = f"{len(gestionables)} archivo(s) eliminado(s)."
+    else:
+        cambiados, fallidos = _cambiarVisibilidadEnLote(db, gestionables, accion)
+        texto = "públicos" if accion == gestion.ACCION_PUBLICO else "privados"
+        mensaje = f"{cambiados} archivo(s) ahora {texto}."
+    log.info("Lote %s de %s sobre %s", accion, current_user.username,
+             [fila["id"] for fila in gestionables])
+    if omitidos:
+        mensaje += f" Se omitieron {omitidos} sin permiso o inexistentes."
+    if fallidos:
+        mensaje += f" {fallidos} no se pudieron cambiar (fallo al cifrar o descifrar)."
+    flash(mensaje, "error" if fallidos else "success")
     return redirect(url_for("index"))
 
 
@@ -1493,10 +2333,21 @@ def admin():
                     )
                 else:
                     flash("No se puede eliminar a un administrador.", "error")
+        elif action == "sync_encryption":
+            r = sincronizar_cifrado(db)
+            partes = [f"{r['cifrados']} cifrado(s)", f"{r['descifrados']} descifrado(s)"]
+            if r["corregidos"]:
+                partes.append(f"{r['corregidos']} corregido(s)")
+            if r["faltan"]:
+                partes.append(f"{r['faltan']} sin archivo en disco")
+            if r["fallidos"]:
+                partes.append(f"{r['fallidos']} con error (ver el registro)")
+            flash("Cifrado sincronizado: " + ", ".join(partes) + ".",
+                  "error" if r["fallidos"] else "success")
         return redirect(url_for("admin"))
 
     users = db.execute("SELECT * FROM users ORDER BY is_admin DESC, username").fetchall()
-    return render_template("admin.html", users=users)
+    return render_template("admin.html", users=users, cifrado_estado=estado_cifrado(db))
 
 
 @app.route("/api/health")
@@ -1957,6 +2808,31 @@ def _accion_https(accion, host):
     raise ValueError(accion)
 
 
+def _enlaces_movil(host: str, estado: dict) -> dict:
+    """URLs y QR del panel de HTTPS para abrir la CA y el HTTPS desde el móvil.
+
+    Cada una solo existe cuando tiene sentido: la de la CA si hay CA, la del
+    HTTPS si está activo.
+
+    Args:
+        host: dirección por la que ha llegado la petición, sin puerto.
+        estado: lo que devuelve TLS.estadoPublico(host).
+
+    Returns:
+        Variables para la plantilla: url_ca, qr_ca, url_https, qr_https y huella_pares.
+    """
+    urlCa = TLS.urlCaParaAparatos(host) if estado["caDisponible"] else None
+    origenHttps = TLS.origenHttps(host, otroAparato=True)
+    urlHttps = origenHttps + "/" if origenHttps else None
+    return {
+        "url_ca": urlCa,
+        "qr_ca": qr.qrDataUri(urlCa) if urlCa else None,
+        "url_https": urlHttps,
+        "qr_https": qr.qrDataUri(urlHttps) if urlHttps else None,
+        "huella_pares": tls.huellaEnPares(estado["huellaCa"]) if estado["huellaCa"] else None,
+    }
+
+
 @app.route("/admin/https", methods=["GET", "POST"])
 @login_required
 def admin_https():
@@ -1996,6 +2872,7 @@ def admin_https():
         comprobar=request.args.get("comprobar") == "1",
         origen_prueba=origen_prueba,
         https_en_uso=request.is_secure,
+        **_enlaces_movil(host, estado),
     ))
     # La comprobación «en este aparato» hace un fetch al puerto HTTPS, que es
     # otro origen: la CSP general (default-src 'self') lo bloquearía. Se abre
@@ -2022,6 +2899,10 @@ def lan_ip():
 init_db()
 limpiar_temporales_huerfanos()
 log.info("Datos en %s (base de datos: %s)", DATA_DIR, DB_PATH)
+# La huella permite comprobar tras una restauración o una migración que se
+# está usando la misma clave maestra, sin escribir la clave en el registro.
+log.info("Cifrado de archivos privados activo (huella de la clave: %s)",
+         cifrado.huellaClave(CLAVE_MAESTRA))
 # Reaplica en Caddy el HTTPS guardado (solo con Docker); en un hilo para no
 # retrasar el arranque ni depender de que el proxy ya esté escuchando.
 TLS.convergerEnSegundoPlano()

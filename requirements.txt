@@ -7,3 +7,4 @@ waitress==3.0.0
 Pillow==12.2.0
 pypdf==6.14.2
 cryptography==49.0.0
+segno==1.6.6

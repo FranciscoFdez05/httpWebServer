@@ -70,7 +70,8 @@
       'prop-visibility': data.visibility === 'public' ? 'Público' : 'Privado',
       'prop-size': data.size,
       'prop-mime': data.mime,
-      'prop-date': data.date
+      'prop-date': data.date,
+      'prop-modified': data.modified || 'Nunca'
     };
     Object.keys(campos).forEach(function (id) {
       const celda = document.getElementById(id);
@@ -204,6 +205,28 @@
     }
   }
 
+  // ── Enlace QR de descarga ──────────────────────────────────────────────────
+  function copiarEnlace(boton) {
+    const campo = document.getElementById(boton.dataset.campo);
+    if (!campo) return;
+    const hecho = function () { boton.textContent = 'Copiado'; };
+    campo.select();
+    // Mismo respaldo que copyWget: por http en la LAN no hay navigator.clipboard.
+    if (navigator.clipboard && window.isSecureContext) {
+      navigator.clipboard.writeText(campo.value).then(hecho);
+    } else if (document.execCommand('copy')) {
+      hecho();
+    }
+  }
+
+  // Todos los QR (uno por dirección del servidor) llegan ya pintados: el
+  // token no se guarda, así que no se puede pedir otro QR al servidor después.
+  function mostrarOrigenEnlace(selector) {
+    document.querySelectorAll('[data-enlace-opcion]').forEach(function (bloque) {
+      bloque.classList.toggle('hidden', bloque.dataset.enlaceOpcion !== selector.value);
+    });
+  }
+
   // ── Buscador y filtros de la lista de archivos ─────────────────────────────
   // Todo ocurre sobre las filas ya pintadas: el servidor solo manda lo que el
   // usuario puede ver, así que filtrar aquí no puede enseñar nada de más.
@@ -329,6 +352,70 @@
     });
     // El navegador puede restaurar los valores al volver con "atrás".
     aplicar();
+  }
+
+  // ── Acciones en lote ───────────────────────────────────────────────────────
+  // Las casillas viven en las filas y pertenecen al formulario por el atributo
+  // form, así que el envío no necesita JavaScript; esto solo pinta la barra,
+  // la cuenta y la confirmación.
+  function iniciarLote(form) {
+    const casillas = Array.from(document.querySelectorAll('input.sel-fichero'));
+    const todos = document.getElementById('sel-todos');
+    const cuenta = document.getElementById('lote-cuenta');
+    const accion = document.getElementById('lote-accion');
+
+    const marcadas = function () {
+      return casillas.filter(function (c) { return c.checked; });
+    };
+    // "Seleccionar todos" se refiere a lo que se ve: con un filtro puesto,
+    // marcar archivos ocultos sorprendería al aplicar la acción.
+    const visibles = function () {
+      return casillas.filter(function (c) { return !c.closest('tr').classList.contains('hidden'); });
+    };
+
+    const pintar = function () {
+      const n = marcadas().length;
+      form.classList.toggle('hidden', n === 0);
+      cuenta.textContent = n + (n === 1 ? ' seleccionado' : ' seleccionados');
+      if (todos) {
+        const vis = visibles();
+        const marcadasVisibles = vis.filter(function (c) { return c.checked; }).length;
+        todos.checked = vis.length > 0 && marcadasVisibles === vis.length;
+        todos.indeterminate = marcadasVisibles > 0 && marcadasVisibles < vis.length;
+      }
+    };
+
+    casillas.forEach(function (c) { c.addEventListener('change', pintar); });
+    if (todos) {
+      todos.addEventListener('change', function () {
+        visibles().forEach(function (c) { c.checked = todos.checked; });
+        pintar();
+      });
+    }
+    document.getElementById('lote-limpiar').addEventListener('click', function () {
+      casillas.forEach(function (c) { c.checked = false; });
+      pintar();
+    });
+    // Al filtrar cambia qué filas se ven, y con ello el estado de "todos".
+    const filtros = document.getElementById('file-filters');
+    if (filtros) {
+      filtros.addEventListener('input', pintar);
+      filtros.addEventListener('change', pintar);
+    }
+
+    form.addEventListener('submit', function (e) {
+      const n = marcadas().length;
+      const textos = {
+        'delete': '¿Eliminar ' + n + ' archivo(s)? No se puede deshacer.',
+        'public': '¿Hacer públicos ' + n + ' archivo(s)? Cualquiera podrá descargarlos sin iniciar sesión.',
+        'private': '¿Hacer privados ' + n + ' archivo(s)? Se revocarán los enlaces QR de los que eran públicos.'
+      };
+      if (!n || !window.confirm(textos[accion.value] || '¿Aplicar a ' + n + ' archivo(s)?')) {
+        e.preventDefault();
+      }
+    });
+    // El navegador puede restaurar las casillas marcadas al volver con "atrás".
+    pintar();
   }
 
   // ── Lista de destinatarios (subida y permisos) ─────────────────────────────
@@ -1210,6 +1297,8 @@
         openWget(target.dataset);
       } else if (accion === 'copy-wget') {
         copyWget();
+      } else if (accion === 'copiar-enlace') {
+        copiarEnlace(target);
       } else if (accion === 'props') {
         openProps(target.dataset);
       } else if (accion === 'exif') {
@@ -1232,6 +1321,11 @@
         closeModal(o.id);
       });
     });
+
+    const origenEnlace = document.getElementById('enlace-origen');
+    if (origenEnlace) {
+      origenEnlace.addEventListener('change', function () { mostrarOrigenEnlace(origenEnlace); });
+    }
 
     const exifFiltro = document.getElementById('exif-filtro');
     if (exifFiltro) exifFiltro.addEventListener('input', filtrarExif);
@@ -1327,6 +1421,9 @@
 
     const filtros = document.getElementById('file-filters');
     if (filtros) iniciarFiltros(filtros);
+
+    const lote = document.getElementById('lote-form');
+    if (lote) iniciarLote(lote);
 
     const uploadForm = document.getElementById('upload-form');
     if (uploadForm) prepararSubida(uploadForm);

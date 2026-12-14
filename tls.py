@@ -437,6 +437,31 @@ def nombrePorDefecto(nombres: list[str], lanIps: tuple = ()) -> str | None:
     return next((n for n in nombres if not n.startswith("*.")), nombres[0])
 
 
+def esLoopback(nombre: str) -> bool:
+    """True si la dirección solo vale desde el propio servidor.
+
+    Example:
+        >>> esLoopback("localhost"), esLoopback("::1"), esLoopback("192.168.1.50")
+        (True, True, False)
+    """
+    if nombre == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(nombre).is_loopback
+    except ValueError:
+        return False
+
+
+def origen(esquema: str, host: str, puerto: int) -> str:
+    """Origen esquema://host:puerto, con corchetes si el host es una IPv6.
+
+    Example:
+        >>> origen("http", "fe80::1", 7080)
+        'http://[fe80::1]:7080'
+    """
+    return f"{esquema}://[{host}]:{puerto}" if ":" in host else f"{esquema}://{host}:{puerto}"
+
+
 # ── Configuración de Caddy ────────────────────────────────────────────────────
 
 # Va dentro de un token entrecomillado del Caddyfile: ni comillas dobles ni
@@ -630,6 +655,16 @@ def huellaSha256(pem: str) -> str:
     """
     der = ssl.PEM_cert_to_DER_cert(pem)
     return hashlib.sha256(der).hexdigest().upper()
+
+
+def huellaEnPares(huella: str) -> str:
+    """Huella en pares separados por «:», como la enseñan Android, iOS y Windows.
+
+    Example:
+        >>> huellaEnPares("0A1B2C")
+        '0A:1B:2C'
+    """
+    return ":".join(huella[i:i + 2] for i in range(0, len(huella), 2))
 
 
 def _resumenCertificado(cert: dict) -> dict:
@@ -836,6 +871,57 @@ class ServicioTls:
             "puertosPendientes": self.puertosPendientes(),
             "puertosDeEnv": sorted(self.config.puertosDeEnv),
         }
+
+    def _hostParaAparatos(self, hostActual: str) -> str | None:
+        """Host que sirve a otro aparato de la LAN para llegar al servidor.
+
+        Quien abre el panel desde el propio servidor entra por localhost, que
+        en el móvil apuntaría al móvil: se cambia por la IP de la LAN.
+        """
+        validos = normalizarNombres([hostActual])
+        host = validos[0] if validos else None
+        if (host is None or esLoopback(host)) and self.config.lanIps:
+            return self.config.lanIps[0]
+        return host
+
+    def urlCaParaAparatos(self, hostActual: str) -> str | None:
+        """URL de descarga de la CA para abrirla desde otro aparato (el QR).
+
+        Va siempre por el puerto HTTP: el aparato todavía no confía en la CA,
+        y por HTTPS el navegador cortaría la descarga con un aviso. Lo que
+        protege frente a una CA cambiada por el camino es comparar la huella.
+
+        Args:
+            hostActual: dirección por la que ha llegado la petición, sin puerto.
+
+        Returns:
+            La URL, o None si no hay una dirección válida que poner.
+        """
+        host = self._hostParaAparatos(hostActual)
+        return origen("http", host, self.config.puertoHttp) + "/ca.crt" if host else None
+
+    def origenHttps(self, hostActual: str, otroAparato: bool = False) -> str | None:
+        """Origen HTTPS al que mandar al usuario, solo con el HTTPS activo.
+
+        Se mantiene la dirección por la que ha entrado si el certificado la
+        cubre (es la que conoce); si no, la que Caddy sirve por defecto.
+
+        Args:
+            hostActual: dirección por la que ha llegado la petición, sin puerto.
+            otroAparato: True si la dirección es para otro aparato (el QR):
+                entonces nunca se devuelve localhost.
+
+        Returns:
+            El origen https://host:puerto, o None con el HTTPS apagado.
+        """
+        if not self.httpsActivo():
+            return None
+        nombres = self.almacen.leer()["nombres"]
+        host = self._hostParaAparatos(hostActual) if otroAparato else (
+            normalizarNombres([hostActual]) or [None])[0]
+        if host is None or not cubre(nombres, host) or host.startswith("*."):
+            host = nombrePorDefecto(nombres, self.config.lanIps)
+        return origen("https", host, self.config.puertoHttps) if host else None
 
     # ── Operaciones ──────────────────────────────────────────────────────────
 

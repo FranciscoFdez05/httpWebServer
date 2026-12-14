@@ -558,6 +558,64 @@ def test_estado_publico(tmp_path, ca):
     assert re.fullmatch(r"[0-9A-F]{64}", estado["huellaCa"])
 
 
+@pytest.mark.parametrize("nombre, esperado", [
+    ("localhost", True), ("127.0.0.1", True), ("::1", True),
+    ("192.168.1.50", False), ("nas.lan", False),
+])
+def test_es_loopback(nombre, esperado):
+    assert tls.esLoopback(nombre) is esperado
+
+
+def test_origen_pone_corchetes_a_ipv6():
+    assert tls.origen("http", "192.168.1.50", 7080) == "http://192.168.1.50:7080"
+    assert tls.origen("https", "fe80::1", 7433) == "https://[fe80::1]:7433"
+
+
+def test_huella_en_pares():
+    assert tls.huellaEnPares("0A1B2C") == "0A:1B:2C"
+    assert tls.huellaEnPares("") == ""
+
+
+def test_url_de_la_ca_va_por_http_y_cambia_localhost_por_la_lan(tmp_path, ca):
+    s = servicio(tmp_path, CaddyFalso(ca[0]), lanIps=("192.168.1.50",), puertoHttp=7080)
+    assert s.urlCaParaAparatos("nas.lan") == "http://nas.lan:7080/ca.crt"
+    assert s.urlCaParaAparatos("localhost") == "http://192.168.1.50:7080/ca.crt"
+    assert s.urlCaParaAparatos("127.0.0.1") == "http://192.168.1.50:7080/ca.crt"
+
+
+def test_url_de_la_ca_sin_direccion_valida(tmp_path, ca):
+    s = servicio(tmp_path, CaddyFalso(ca[0]))
+    assert s.urlCaParaAparatos("a;b") is None
+    assert s.urlCaParaAparatos("localhost") == "http://localhost:7080/ca.crt"  # sin LAN no hay otra
+
+
+def test_origen_https_solo_con_el_https_activo(tmp_path, ca):
+    s = servicio(tmp_path, CaddyFalso(ca[0]), lanIps=("192.168.1.50",), puertoHttps=7433)
+    assert s.origenHttps("192.168.1.50") is None
+    s.emitirCertificado(["192.168.1.50"], "192.168.1.50")
+    assert s.origenHttps("192.168.1.50") is None                # emitido, sin activar
+    s.activar("192.168.1.50")
+    assert s.origenHttps("192.168.1.50") == "https://192.168.1.50:7433"
+
+
+def test_origen_https_usa_un_nombre_cubierto(tmp_path, ca):
+    s = servicio(tmp_path, CaddyFalso(ca[0]), lanIps=("192.168.1.50",), puertoHttps=7433)
+    s.emitirCertificado(["192.168.1.50", "nas.lan"], "192.168.1.50")
+    s.activar("192.168.1.50")
+    assert s.origenHttps("nas.lan") == "https://nas.lan:7433"
+    # Una dirección que el certificado no cubre daría aviso: se cambia por la de defecto.
+    assert s.origenHttps("10.0.0.9") == "https://192.168.1.50:7433"
+    assert s.origenHttps("localhost") == "https://localhost:7433"
+    assert s.origenHttps("localhost", otroAparato=True) == "https://192.168.1.50:7433"
+
+
+def test_origen_https_bloqueado_por_env(tmp_path, ca):
+    caddy = CaddyFalso(ca[0])
+    servicio(tmp_path, caddy).emitirCertificado(["192.168.1.50"], "192.168.1.50")
+    servicio(tmp_path, caddy).activar("192.168.1.50")
+    assert servicio(tmp_path, caddy, httpsBloqueado=True).origenHttps("192.168.1.50") is None
+
+
 # ── Handshakes reales ─────────────────────────────────────────────────────────
 
 def test_probar_nombre_valida_contra_la_ca(servidor_tls):
@@ -900,3 +958,79 @@ def test_un_host_manipulado_no_cuela_directivas_en_la_csp(con_caddy):
     csp = respuesta.headers["Content-Security-Policy"]
     assert "script-src *" not in csp
     assert csp.count("script-src") == 1
+
+
+# ── QR y avisos de conexión ───────────────────────────────────────────────────
+
+def test_el_panel_ensena_el_qr_de_la_ca_con_la_huella(con_caddy):
+    base = "http://192.168.1.50:7080"
+    cliente = cliente_desde(con_caddy, base)
+    cuerpo = cliente.get("/admin/https", base_url=base).data.decode()
+    assert 'class="qr"' not in cuerpo                           # aún no hay CA
+
+    cliente.post("/admin/https", data={"accion": "emitir"}, base_url=base)
+    cuerpo = cliente.get("/admin/https", base_url=base).data.decode()
+    assert cuerpo.count('class="qr"') == 1                      # solo el de la CA
+    assert "data:image/svg+xml" in cuerpo
+    assert "http://192.168.1.50:7080/ca.crt" in cuerpo
+    huella = tls.huellaEnPares(con_caddy.TLS.estadoPublico("192.168.1.50")["huellaCa"])
+    assert huella in cuerpo
+
+
+def test_desde_localhost_el_qr_lleva_la_ip_de_la_lan(con_caddy):
+    base = "http://localhost:7080"
+    cliente = cliente_desde(con_caddy, base)
+    cliente.post("/admin/https", data={"accion": "emitir"}, base_url=base)
+    cuerpo = cliente.get("/admin/https", base_url=base).data.decode()
+    # Solo el bloque del QR: el texto de antes enseña la dirección de la barra.
+    inicio = cuerpo.index('class="qr-bloque"')
+    bloque = cuerpo[inicio:cuerpo.index("<h3>Windows</h3>", inicio)]
+    assert "<code>http://192.168.1.50:7080/ca.crt</code>" in bloque
+    assert "localhost" not in bloque
+
+
+def test_con_el_https_activo_hay_qr_de_la_direccion_cifrada(con_caddy):
+    base = "http://192.168.1.50:7080"
+    cliente = cliente_desde(con_caddy, base)
+    cliente.post("/admin/https", data={"accion": "emitir"}, base_url=base)
+    cliente.post("/admin/https", data={"accion": "activar"}, base_url=base)
+    cuerpo = cliente.get("/admin/https", base_url=base).data.decode()
+    assert cuerpo.count('class="qr"') == 2
+    assert "https://192.168.1.50:7433/" in cuerpo
+
+
+def test_login_sin_https_avisa_de_que_va_en_claro(modulo):
+    cuerpo = modulo.app.test_client().get("/login").data.decode()
+    assert "Conexión sin cifrar" in cuerpo
+
+
+def test_login_por_http_con_https_activo_enlaza_al_cifrado(con_caddy):
+    con_caddy.TLS.emitirCertificado(["192.168.1.50"], "192.168.1.50")
+    con_caddy.TLS.activar("192.168.1.50")
+    cuerpo = con_caddy.app.test_client().get(
+        "/login", base_url="http://192.168.1.50:7080").data.decode()
+    assert 'href="https://192.168.1.50:7433/login"' in cuerpo
+    assert "Conexión sin cifrar" not in cuerpo
+
+
+def test_login_por_https_no_avisa(con_caddy):
+    con_caddy.TLS.emitirCertificado(["192.168.1.50"], "192.168.1.50")
+    con_caddy.TLS.activar("192.168.1.50")
+    cuerpo = con_caddy.app.test_client().get(
+        "/login", base_url="https://192.168.1.50:7433").data.decode()
+    assert "sin cifrar" not in cuerpo
+
+
+def test_el_aviso_sigue_tras_un_login_fallido(modulo):
+    respuesta = modulo.app.test_client().post(
+        "/login", data={"username": "root", "password": "mala"})
+    assert "Conexión sin cifrar" in respuesta.data.decode()
+
+
+def test_un_host_manipulado_no_entra_en_el_enlace_del_login(con_caddy):
+    con_caddy.TLS.emitirCertificado(["192.168.1.50"], "192.168.1.50")
+    con_caddy.TLS.activar("192.168.1.50")
+    cuerpo = con_caddy.app.test_client().get(
+        "/login", headers={"Host": "evil.example\"><script>:7080"}).data.decode()
+    assert "evil" not in cuerpo
+    assert 'href="https://192.168.1.50:7433/login"' in cuerpo

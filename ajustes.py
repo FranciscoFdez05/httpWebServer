@@ -114,9 +114,22 @@ DEFINICIONES = {
         "minimo": 1,
         "maximo": 1440,
     },
+    "share_links_enabled": {
+        "seccion": "security",
+        "env": "SHARE_LINKS_ENABLED",
+        "tipo": "bool",
+        "defecto": True,
+        "grupo": "Enlaces QR",
+        "etiqueta": "Permitir enlaces temporales de descarga (QR)",
+        "ayuda": "Quien puede cambiar los permisos de un archivo puede crear un "
+                 "enlace que lo descarga sin iniciar sesión hasta que caduca. "
+                 "Al desactivarlo, los enlaces que ya existen dejan de "
+                 "funcionar al momento; al volver a activarlo, los que no "
+                 "hayan caducado vuelven a valer.",
+    },
 }
 
-GRUPOS = ("Subidas", "Seguridad")
+GRUPOS = ("Subidas", "Seguridad", "Enlaces QR")
 
 # Caché por ruta: {ruta: (mtime_ns, datos)}. Evita releer y parsear el JSON en
 # cada petición sin dejar de ver los cambios de otro worker.

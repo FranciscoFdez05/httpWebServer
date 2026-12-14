@@ -431,6 +431,8 @@ section + section { margin-top: 2.5rem; }
 }
 .badge-public { background: rgba(59, 130, 246, 0.15); color: #93c5fd; }
 .badge-private { background: rgba(234, 179, 8, 0.15); color: #fde047; }
+/* Candado de "cifrado en disco" dentro de la etiqueta de visibilidad. */
+.badge svg { width: 0.7rem; height: 0.7rem; margin-right: 0.3rem; vertical-align: -0.05rem; }
 /* Resultado de cada paso del diagnóstico del HTTPS. */
 .badge-diag-ok { background: rgba(34, 197, 94, 0.15); color: #86efac; }
 .badge-diag-aviso { background: rgba(234, 179, 8, 0.15); color: #fde047; }
@@ -1658,6 +1660,13 @@ input[type="number"]:disabled::-webkit-inner-spin-button {
 .panel-main .page-centered .props-table td { line-height: 1.5; overflow-wrap: anywhere; }
 .panel-main .page-centered .props-table td:first-child { padding-right: 1rem; }
 
+/* QR del panel de HTTPS. El fondo blanco es parte del código (el margen
+   claro que piden los lectores): no se oscurece con el tema. */
+.qr-bloque { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 1rem; margin: 1rem 0; }
+.qr-bloque > div { flex: 1 1 16rem; min-width: 0; }
+.qr { flex: none; max-width: 100%; height: auto; border-radius: 6px; background: #fff; }
+.huella code { overflow-wrap: anywhere; letter-spacing: 0.02em; }
+
 .panel-main .page-centered .form-plain .hint { margin: 0; }
 .panel-main .page-centered .form-plain .btn { align-self: flex-start; }
 
@@ -1999,3 +2008,61 @@ input[type="number"]:disabled::-webkit-inner-spin-button {
   .tooltip,
   .tooltip.visible { transition: none; transform: none; }
 }
+
+/* Enlace QR de descarga (share.html y enlace.html) */
+.page-centered .form-box h2 { font-size: 1.05rem; margin: 0 0 0.5rem; }
+.enlace-copiar { display: flex; gap: 0.5rem; align-items: center; }
+.enlace-copiar input { flex: 1 1 auto; min-width: 0; font-family: ui-monospace, monospace; font-size: 0.85rem; }
+.enlace-nombre { font-weight: 600; overflow-wrap: anywhere; margin: 0 0 0.25rem; }
+.enlace-acciones { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; margin-top: 0.75rem; }
+
+/* ── Gestión de archivos: selección, acciones en lote y editor ─────────────── */
+.sel-fichero, .sel-todos {
+  width: 1rem;
+  height: 1rem;
+  margin: 0 0.6rem 0 0;
+  vertical-align: middle;
+  accent-color: var(--brand-from);
+  cursor: pointer;
+}
+.files-view[data-vista="bloques"] .sel-fichero { margin: 0; flex-shrink: 0; }
+
+.lote-barra {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.6rem;
+  margin: 0 0 0.75rem;
+  padding: 0.6rem 0.9rem;
+  background: var(--bg-panel);
+  border: 1px solid var(--brand-from);
+  border-radius: 10px;
+  font-size: 0.9rem;
+}
+.lote-barra select {
+  padding: 0.35rem 0.5rem;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--bg);
+  color: var(--text);
+}
+
+.form-box-editor { max-width: min(960px, 100%); }
+.editor-texto {
+  width: 100%;
+  min-height: 24rem;
+  padding: 0.7rem;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--bg);
+  color: var(--text);
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 0.85rem;
+  line-height: 1.45;
+  resize: vertical;
+  tab-size: 4;
+  white-space: pre;
+  overflow-wrap: normal;
+  overflow-x: auto;
+}
+.editor-texto:focus { outline: none; border-color: var(--brand-from); }

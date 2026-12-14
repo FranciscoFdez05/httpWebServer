@@ -1,0 +1,21 @@
+{% extends "base.html" %}
+{% block title %}{{ file.original_name }}{% endblock %}
+{% block content %}
+  <div class="page-centered">
+    <h1>Descargar archivo</h1>
+    <section class="form-box form-box-wide enlace-publico">
+      <p class="enlace-nombre">{{ file.original_name }}</p>
+      <p class="hint">
+        {{ human_size(file.size_bytes) }} · enlace válido hasta
+        <time datetime="{{ file.link_expires_at }}" data-hora-local>{{ file.link_expires_at[:16].replace('T', ' ') }} UTC</time>
+      </p>
+      <div class="enlace-acciones">
+        <a class="btn" href="{{ url_for('enlaceDescargar', token=token) }}">Descargar</a>
+        {% if is_previewable(file.mime_type) %}
+          <a class="btn btn-small" href="{{ url_for('enlaceVer', token=token) }}"
+             target="_blank" rel="noopener">Ver en el navegador</a>
+        {% endif %}
+      </div>
+    </section>
+  </div>
+{% endblock %}

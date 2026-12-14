@@ -1,0 +1,58 @@
+{% extends "base.html" %}
+{% block title %}Editar archivo{% endblock %}
+{% block content %}
+  <div class="page-centered">
+    <h1>Editar archivo</h1>
+    <p class="hint">{{ file.original_name }} · {{ human_size(file.size_bytes) }}
+      {% if file.modified_at %} · modificado <time datetime="{{ file.modified_at }}" data-hora-local>{{ file.modified_at[:16].replace('T', ' ') }}</time>{% endif %}
+    </p>
+
+    <form method="post" action="{{ url_for('renombrarFichero', file_id=file.id) }}"
+          class="form-box form-box-wide">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <h2>Nombre</h2>
+      <label>
+        Nombre del archivo
+        <input type="text" name="nombre" value="{{ file.original_name }}"
+               maxlength="255" required autocomplete="off" spellcheck="false">
+      </label>
+      <p class="hint">Si cambias la extensión cambia también el tipo del archivo
+        (y con él la vista previa). El enlace de descarga sigue siendo el mismo.</p>
+      <button type="submit" class="btn">Renombrar</button>
+    </form>
+
+    <form method="post" action="{{ url_for('guardarTexto', file_id=file.id) }}"
+          class="form-box form-box-editor">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <h2>Contenido</h2>
+      {% if contenido is not none %}
+        {# El salto de línea tras la etiqueta es a propósito: el parser de HTML
+           descarta el primero que va justo detrás de <textarea>, y sin este se
+           comería la primera línea en blanco del archivo. #}
+        <textarea name="contenido" class="editor-texto" rows="22"
+                  spellcheck="false" aria-label="Contenido del archivo">
+{{ contenido }}</textarea>
+        <p class="hint">Se conservan la codificación UTF-8 y el tipo de salto de
+          línea del original. Máximo {{ edit_max_kb }} KB.</p>
+        <button type="submit" class="btn">Guardar cambios</button>
+      {% else %}
+        <p class="hint">{{ motivo_no_editable }}</p>
+      {% endif %}
+    </form>
+
+    <form method="post" action="{{ url_for('reemplazarFichero', file_id=file.id) }}"
+          enctype="multipart/form-data" class="form-box form-box-wide"
+          data-confirm="¿Sustituir el contenido de «{{ file.original_name }}» por el archivo elegido? No se puede deshacer.">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <h2>Reemplazar contenido</h2>
+      <p class="hint">Sube una versión nueva. Se conservan el nombre, los permisos
+        y los enlaces. Debe tener la misma extensión:
+        <code>{{ extension or '(sin extensión)' }}</code></p>
+      <input type="file" name="file" required
+             {% if extension %}accept="{{ extension }}"{% endif %}>
+      <button type="submit" class="btn">Reemplazar</button>
+    </form>
+
+    <a class="btn btn-small" href="{{ url_for('index') }}">Volver a la lista</a>
+  </div>
+{% endblock %}
