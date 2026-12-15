@@ -1445,7 +1445,26 @@ input[type="number"]:disabled::-webkit-inner-spin-button {
 
 /* ── Metadatos (exiftool) ─────────────────────────────────────────────────── */
 .modal-exif { max-width: 860px; }
-.exif-filtro { width: 100%; margin-bottom: 0.5rem; }
+.exif-filtro {
+  width: 100%;
+  margin-bottom: 0.5rem;
+  padding: 0.55rem 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  /* El modal ya usa --bg-panel: con ese mismo fondo el campo no se distingue. */
+  background: var(--bg);
+  color: var(--text);
+  font-family: inherit;
+  font-size: 0.85rem;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+.exif-filtro::placeholder { color: var(--text-muted); opacity: 1; }
+.exif-filtro:hover { border-color: #34445c; }
+.exif-filtro:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px rgba(234, 179, 8, 0.15);
+}
 .exif-scroll { max-height: 60vh; overflow-y: auto; }
 .exif-table td { vertical-align: top; }
 .props-exif-titulo { font-size: 1rem; margin: 1.25rem 0 0.25rem; }
