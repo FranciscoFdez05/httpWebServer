@@ -6,6 +6,16 @@ y el versionado es [semántico](https://semver.org/lang/es/).
 `docker-update.sh` imprime la sección de la versión nueva al actualizar, así
 que el primer bloque `## [...]` de este fichero es lo que verá quien despliegue.
 
+## [2.2.4] - 2026-12-15
+
+### Arreglado
+- **Icono de la pestaña**: su dirección lleva ahora la versión, para que el
+  navegador lo vuelva a pedir en vez de seguir con el genérico que tuviera
+  guardado.
+
+### Al actualizar desde la 2.2.3
+- No cambia la base de datos ni hay variables nuevas.
+
 ## [2.2.3] - 2026-12-15
 
 ### Añadido

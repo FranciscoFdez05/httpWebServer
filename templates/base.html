@@ -9,7 +9,7 @@
        cabecera porque no sale de ningún formulario. -->
   <meta name="csrf-token" content="{{ csrf_token() }}">
   {% endif %}
-  <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='favicon.svg') }}">
+  <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='favicon.svg', v=version) }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
   <!-- defer: se descarga en paralelo y se ejecuta con el DOM ya montado, que es
        lo que necesitan los enganches de app.js. -->

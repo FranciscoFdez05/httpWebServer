@@ -5,6 +5,8 @@ ahí no es un error de Python: es un 500 en una página concreta que nadie ve
 hasta que alguien entra en ella. Estos tests entran en todas.
 """
 
+import re
+
 from conftest import crear_usuario, entrar, subir
 
 
@@ -89,6 +91,17 @@ def test_las_paginas_enlazan_el_favicon(cliente):
     respuesta = cliente.get("/static/favicon.svg")
     assert respuesta.status_code == 200
     assert respuesta.mimetype == "image/svg+xml"
+
+
+def test_la_url_del_favicon_lleva_la_version(modulo, cliente):
+    """Los navegadores guardan el favicon por URL, también cuando falló: sin la
+    versión, quien entró antes de que existiera seguiría viendo el genérico."""
+    cuerpo = cliente.get("/login").data.decode()
+    enlace = re.search(r'<link rel="icon"[^>]*href="([^"]+)"', cuerpo)
+    assert enlace is not None
+    version = cliente.get("/api/health").get_json()["version"]
+    assert enlace.group(1) == f"/static/favicon.svg?v={version}"
+    assert cliente.get(enlace.group(1)).status_code == 200
 
 
 def test_los_botones_llevan_los_datos_que_espera_app_js(modulo):
