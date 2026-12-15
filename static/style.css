@@ -1873,6 +1873,10 @@ input[type="number"]:disabled::-webkit-inner-spin-button {
 
 /* ── Registro de peticiones ──────────────────────────────────────────────── */
 .registro-tabla .col-name a { color: #93c5fd; }
+/* Scroll propio: el filtro y la paginación quedan a mano sin recorrer toda la
+   página de peticiones. La cabecera de la tabla se queda arriba. */
+.registro-scroll { max-height: 60vh; }
+.registro-scroll .file-table th { position: sticky; top: 0; z-index: 1; }
 .registro-filtro { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
 .registro-filtro input {
   width: 11rem;

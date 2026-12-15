@@ -52,7 +52,7 @@ import tls
 # para etiquetar la imagen que construye (porfolio de imágenes etiquetadas =
 # poder volver atrás en segundos) y /api/health la devuelve para saber qué
 # versión está realmente en marcha, no cuál crees que desplegaste.
-__version__ = "2.2.2"
+__version__ = "2.2.3"
 
 # Explicit allowlist of MIME types that are safe to render inline (never
 # includes text/html, xml, or svg, which could execute script if previewed
@@ -667,6 +667,50 @@ def guardarEnRegistro(response: Response, duracionMs: float) -> None:
         accesos.RepositorioPeticiones(db).registrar(peticion, ahora())
     except sqlite3.Error:
         log.warning("No se pudo guardar la petición en el registro", exc_info=True)
+
+
+def apuntarArchivos(accion: str, archivos: list[tuple[str, int]]) -> None:
+    """Apunta en el registro qué archivos sube o descarga esta petición.
+
+    Hay que llamarla con el trabajo de la vista ya confirmado. Un fallo aquí se
+    queda en el log: el archivo ya está guardado o listo para enviarse.
+
+    Args:
+        accion: Una de las constantes ACCION_* de `accesos`.
+        archivos: Nombre y tamaño en bytes de cada archivo.
+    """
+    if not archivos:
+        return
+    usuario = current_user.username if current_user.is_authenticated else ""
+    movimientos = [
+        accesos.Movimiento(ip_cliente(), usuario, accion, nombre, tamano)
+        for nombre, tamano in archivos
+    ]
+    db = get_db()
+    try:
+        accesos.RepositorioArchivos(db).registrar(movimientos, ahora())
+    except sqlite3.Error:
+        db.rollback()
+        log.warning("No se pudo guardar el movimiento de archivos en el registro", exc_info=True)
+
+
+def apuntarDescarga(response: Response, row: sqlite3.Row, accion: str) -> None:
+    """Apunta una descarga si la respuesta entrega el principio del archivo.
+
+    Los gestores de descargas piden el archivo por trozos y reanudan los
+    cortes: contar cada respuesta multiplicaría una sola descarga. Tampoco
+    cuentan un HEAD ni un 304, que no llevan contenido.
+
+    Args:
+        response: Respuesta ya construida con el archivo.
+        row: Fila de `files`.
+        accion: Descarga normal o por enlace.
+    """
+    desdeElPrincipio = response.status_code == 200 or (
+        response.status_code == 206 and response.content_range.start == 0
+    )
+    if request.method == "GET" and desdeElPrincipio:
+        apuntarArchivos(accion, [(row["original_name"], row["size_bytes"])])
 
 
 def conectar(ruta):
@@ -1363,6 +1407,7 @@ def upload():
         visibility = "public" if visibility_choice == "public" else "private"
         uploaded_at = ahora().isoformat()
         count = 0
+        subidos = []
         interrumpido = None
 
         for uploaded_file in uploaded_files:
@@ -1423,6 +1468,7 @@ def upload():
             )
             file_id = cur.lastrowid
             count += 1
+            subidos.append((original_name, size_bytes))
 
             if visibility == "private" and visibility_choice == "private_select":
                 for uid in selected_users:
@@ -1432,6 +1478,7 @@ def upload():
                             (file_id, int(uid)),
                         )
         db.commit()
+        apuntarArchivos(accesos.ACCION_SUBIDA, subidos)
         if interrumpido:
             # Lo ya guardado se queda: rehacer una subida entera porque el
             # último fichero no cabía sería peor que decir exactamente dónde se
@@ -1473,6 +1520,7 @@ def download(file_id, nombre=None):
         )
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["Content-Security-Policy"] = CSP_FICHEROS
+    apuntarDescarga(response, row, accesos.ACCION_DESCARGA)
     return response
 
 
@@ -1761,7 +1809,10 @@ def enlacePublico(token: str) -> Response:
 @app.route("/s/<token>/descargar")
 def enlaceDescargar(token: str) -> Response:
     """Descarga del archivo de un enlace vigente."""
-    return _enviar_fichero(_fila_de_enlace(token), as_attachment=True)
+    fila = _fila_de_enlace(token)
+    response = _enviar_fichero(fila, as_attachment=True)
+    apuntarDescarga(response, fila, accesos.ACCION_DESCARGA_ENLACE)
+    return response
 
 
 @app.route("/s/<token>/ver")
@@ -2154,6 +2205,7 @@ def reemplazarFichero(file_id: int):
         flash("No se pudo reemplazar el archivo. El original no se ha modificado.", "error")
         return redirect(destino)
     marcarModificado(file_id, nuevoTamano)
+    apuntarArchivos(accesos.ACCION_REEMPLAZO, [(row["original_name"], nuevoTamano)])
     log.info("Archivo %s reemplazado por %s (%s bytes)", file_id, current_user.username, nuevoTamano)
     flash("Contenido reemplazado correctamente.", "success")
     return redirect(destino)
@@ -2697,18 +2749,36 @@ def admin_ajustes():
 
 # ── Registro de peticiones y bloqueos ─────────────────────────────────────────
 
+def _paginaPedida(parametro: str, total: int, porPagina: int) -> tuple[int, int]:
+    """Página pedida en la URL, ajustada a las que existen.
+
+    Args:
+        parametro: Nombre del parámetro de la URL.
+        total: Filas que hay que repartir.
+        porPagina: Filas por página.
+
+    Returns:
+        Página actual y número de páginas, ambos desde 1.
+    """
+    paginas = max(1, math.ceil(total / porPagina))
+    return min(max(1, request.args.get(parametro, 1, type=int)), paginas), paginas
+
+
 @app.route("/admin/registro")
 @login_required
 def admin_registro() -> str:
-    """Qué peticiones hace cada dirección, con filtro por IP y paginación."""
+    """Qué peticiones y qué archivos mueve cada dirección, con filtro por IP."""
     if not current_user.is_admin:
         abort(403)
     repositorio = accesos.RepositorioPeticiones(get_db())
     redesBloqueadas = accesos.RepositorioBloqueos(get_db()).redes()
     ip = accesos.normalizarIp(request.args.get("ip", ""))
     total = repositorio.contar(ip)
-    paginas = max(1, math.ceil(total / accesos.PETICIONES_POR_PAGINA))
-    pagina = min(max(1, request.args.get("pagina", 1, type=int)), paginas)
+    pagina, paginas = _paginaPedida("pagina", total, accesos.PETICIONES_POR_PAGINA)
+    repositorioArchivos = accesos.RepositorioArchivos(get_db())
+    totalArchivos = repositorioArchivos.contar(ip)
+    paginaArchivos, paginasArchivos = _paginaPedida(
+        "pagina_archivos", totalArchivos, accesos.MOVIMIENTOS_POR_PAGINA)
     ipPropia = accesos.normalizarIp(ip_cliente())
     direcciones = [
         {
@@ -2727,6 +2797,12 @@ def admin_registro() -> str:
         pagina=pagina,
         paginas=paginas,
         dias_historial=accesos.DIAS_HISTORIAL,
+        movimientos=repositorioArchivos.listar(ip, paginaArchivos),
+        total_archivos=totalArchivos,
+        pagina_archivos=paginaArchivos,
+        paginas_archivos=paginasArchivos,
+        dias_historial_archivos=accesos.DIAS_HISTORIAL_ARCHIVOS,
+        etiquetas_accion=accesos.ETIQUETAS_ACCION,
     )
 
 

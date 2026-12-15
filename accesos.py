@@ -1,4 +1,4 @@
-"""Registro de peticiones por dirección IP y bloqueo de direcciones.
+"""Registro de peticiones y de archivos por dirección IP, y bloqueo de direcciones.
 
 Lógica sin Flask: app.py solo le pasa la conexión y los datos de la petición,
 y los tests pueden probarla sin levantar la aplicación.
@@ -25,7 +25,13 @@ from datetime import datetime, timedelta
 DIAS_HISTORIAL = 7
 MAX_PETICIONES = 50_000
 
+# Saber quién se llevó un archivo interesa semanas después, y son muchas menos
+# filas que las peticiones.
+DIAS_HISTORIAL_ARCHIVOS = 90
+MAX_MOVIMIENTOS = 50_000
+
 PETICIONES_POR_PAGINA = 100
+MOVIMIENTOS_POR_PAGINA = 100
 MAX_DIRECCIONES_RESUMEN = 50
 
 # La ruta la escribe el cliente: sin recorte, cada petición podría guardar
@@ -38,6 +44,18 @@ TIMEOUT_DB_S = 10
 # Consultas que hace la propia web sola (healthcheck de Docker y barra del
 # pie). Registrarlas enterraría las peticiones que sí dicen algo.
 RUTAS_SIN_REGISTRO = frozenset({"/api/health", "/api/ping", "/api/estado"})
+
+ACCION_SUBIDA = "subida"
+ACCION_REEMPLAZO = "reemplazo"
+ACCION_DESCARGA = "descarga"
+ACCION_DESCARGA_ENLACE = "descarga_enlace"
+
+ETIQUETAS_ACCION = {
+    ACCION_SUBIDA: "Subida",
+    ACCION_REEMPLAZO: "Reemplazo",
+    ACCION_DESCARGA: "Descarga",
+    ACCION_DESCARGA_ENLACE: "Descarga (enlace QR)",
+}
 
 ESQUEMA = """
     -- AUTOINCREMENT y no el rowid a secas: la purga por número de filas se
@@ -54,6 +72,20 @@ ESQUEMA = """
     );
     CREATE INDEX IF NOT EXISTS idx_request_log_ip ON request_log (ip, id);
     CREATE INDEX IF NOT EXISTS idx_request_log_date ON request_log (requested_at);
+
+    -- El nombre va copiado y sin clave ajena a files: el historial tiene que
+    -- seguir diciendo qué archivo era después de borrarlo.
+    CREATE TABLE IF NOT EXISTS file_log (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        logged_at TEXT NOT NULL,
+        ip TEXT NOT NULL,
+        username TEXT NOT NULL DEFAULT '',
+        action TEXT NOT NULL,
+        file_name TEXT NOT NULL,
+        size_bytes INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_file_log_ip ON file_log (ip, id);
+    CREATE INDEX IF NOT EXISTS idx_file_log_date ON file_log (logged_at);
 
     CREATE TABLE IF NOT EXISTS blocked_networks (
         network TEXT PRIMARY KEY,
@@ -82,6 +114,17 @@ class Peticion:
     ruta: str
     codigo: int
     duracionMs: int
+
+
+@dataclass(frozen=True)
+class Movimiento:
+    """Una subida o descarga de un archivo, tal como se guarda en el registro."""
+
+    ip: str
+    usuario: str
+    accion: str
+    archivo: str
+    tamano: int
 
 
 def leerDireccion(ip: str | None) -> Direccion | None:
@@ -207,6 +250,59 @@ class RepositorioPeticiones:
         return self.conexion.execute(
             "SELECT * FROM request_log WHERE (? = '' OR ip = ?) ORDER BY id DESC LIMIT ? OFFSET ?",
             (ip, ip, PETICIONES_POR_PAGINA, (pagina - 1) * PETICIONES_POR_PAGINA),
+        ).fetchall()
+
+
+class RepositorioArchivos:
+    """Acceso a la tabla `file_log`: qué IP sube y descarga cada archivo.
+
+    Args:
+        conexion: Conexión SQLite con `row_factory = sqlite3.Row`; el
+            repositorio no la abre ni la cierra.
+    """
+
+    def __init__(self, conexion: sqlite3.Connection) -> None:
+        self.conexion = conexion
+
+    def registrar(self, movimientos: list[Movimiento], cuando: datetime) -> None:
+        """Guarda los movimientos de una petición y purga lo que sale del historial.
+
+        Args:
+            movimientos: Uno por archivo; una subida puede traer varios.
+            cuando: Instante con zona horaria UTC.
+        """
+        self.conexion.executemany(
+            "INSERT INTO file_log (logged_at, ip, username, action, file_name, size_bytes) "
+            "VALUES (?, ?, ?, ?, ?, ?)",
+            [(cuando.isoformat(), normalizarIp(m.ip), m.usuario, m.accion, m.archivo, m.tamano)
+             for m in movimientos],
+        )
+        self.conexion.execute(
+            "DELETE FROM file_log WHERE id <= (SELECT MAX(id) FROM file_log) - ?",
+            (MAX_MOVIMIENTOS,),
+        )
+        self.conexion.execute(
+            "DELETE FROM file_log WHERE logged_at < ?",
+            ((cuando - timedelta(days=DIAS_HISTORIAL_ARCHIVOS)).isoformat(),),
+        )
+        self.conexion.commit()
+
+    def contar(self, ip: str = "") -> int:
+        """Número de movimientos guardados, de una IP o de todas si va vacía."""
+        return self.conexion.execute(
+            "SELECT COUNT(*) FROM file_log WHERE (? = '' OR ip = ?)", (ip, ip)
+        ).fetchone()[0]
+
+    def listar(self, ip: str = "", pagina: int = 1) -> list[sqlite3.Row]:
+        """Una página de movimientos, los más recientes primero.
+
+        Args:
+            ip: Filtra por esta IP; vacía, todas.
+            pagina: Número de página, desde 1.
+        """
+        return self.conexion.execute(
+            "SELECT * FROM file_log WHERE (? = '' OR ip = ?) ORDER BY id DESC LIMIT ? OFFSET ?",
+            (ip, ip, MOVIMIENTOS_POR_PAGINA, (pagina - 1) * MOVIMIENTOS_POR_PAGINA),
         ).fetchall()
 
 

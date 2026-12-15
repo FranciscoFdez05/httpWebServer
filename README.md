@@ -157,6 +157,7 @@ cuenta de administrador. A partir de ahí ya puedes iniciar sesión.
 | Crear usuarios o resetear contraseñas | Engranaje → **Usuarios** (solo admin) |
 | Cifrar los archivos privados subidos antes del cifrado | Engranaje → **Cifrado** → **Sincronizar cifrado** (solo admin) |
 | Ver qué peticiones hace cada dirección IP | Engranaje → **Registro** (solo admin) |
+| Ver qué IP sube y descarga cada archivo | Engranaje → **Registro** → *Archivos* (solo admin) |
 | Bloquear o desbloquear una IP o una red | Engranaje → **Bloqueos** (solo admin) |
 | Certificado HTTPS, puertos y diagnóstico | Engranaje → **Conexión y HTTPS** (solo admin) |
 | Cambiar mi propia contraseña | Engranaje → **Mi cuenta** |
@@ -387,6 +388,11 @@ comprobación de arranque y vuelta atrás.
 **Registro** muestra las peticiones de cada dirección IP: fecha, usuario, ruta,
 código y tiempo. Guarda 7 días y un máximo de 50.000 peticiones, sin los
 ficheros estáticos ni las consultas automáticas de la propia web.
+
+En la misma pantalla, **Archivos** muestra qué IP y qué usuario sube, reemplaza
+o descarga cada archivo, también por enlace QR. Guarda 90 días y un máximo de
+50.000 movimientos, y conserva el nombre aunque el archivo se borre. Apunta
+descargas iniciadas, no si llegaron a terminar, y no incluye las vistas previas.
 
 **Bloqueos** corta con un 403 una IP (`192.168.1.50`) o una red entera
 (`192.168.1.0/24`). No deja bloquear tu propia dirección ni `localhost`, y

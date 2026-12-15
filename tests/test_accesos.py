@@ -1,4 +1,4 @@
-"""Registro de peticiones por IP y bloqueo de direcciones."""
+"""Registro de peticiones y archivos por IP, y bloqueo de direcciones."""
 
 import io
 import sqlite3
@@ -7,7 +7,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 import accesos
-from conftest import crear_usuario, entrar
+from conftest import crear_usuario, entrar, subir
 
 AHORA = datetime(2026, 12, 9, 20, 0, tzinfo=timezone.utc)
 INTRUSO = {"REMOTE_ADDR": "192.168.1.66"}
@@ -220,3 +220,106 @@ def test_la_linea_de_comandos_no_crea_una_base_de_datos(tmp_path, monkeypatch):
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
     assert accesos.main(["listar"]) == 1
     assert not (tmp_path / "app.db").exists()
+
+
+# ── Archivos ──────────────────────────────────────────────────────────────────
+
+def movimiento(ip="192.168.1.10", archivo="a.txt"):
+    return accesos.Movimiento(ip, "ana", accesos.ACCION_SUBIDA, archivo, 5)
+
+
+def movimientosDe(modulo):
+    """Movimientos guardados, del más antiguo al más reciente."""
+    with modulo.app.app_context():
+        filas = accesos.RepositorioArchivos(modulo.get_db()).listar()
+        return [(f["ip"], f["username"], f["action"], f["file_name"], f["size_bytes"])
+                for f in reversed(filas)]
+
+
+def test_el_historial_de_archivos_caduca_por_fecha_y_por_numero(conexion, monkeypatch):
+    repositorio = accesos.RepositorioArchivos(conexion)
+    caducado = AHORA - timedelta(days=accesos.DIAS_HISTORIAL_ARCHIVOS, minutes=1)
+    repositorio.registrar([movimiento()], caducado)
+    repositorio.registrar([movimiento()], AHORA)
+    assert repositorio.contar() == 1
+
+    monkeypatch.setattr(accesos, "MAX_MOVIMIENTOS", 3)
+    repositorio.registrar([movimiento(archivo=f"{n}.txt") for n in range(5)], AHORA)
+    assert [f["file_name"] for f in repositorio.listar()] == ["4.txt", "3.txt", "2.txt"]
+
+
+@pytest.mark.parametrize("visibility", ["public", "private_me"])
+def test_se_apuntan_subida_y_descarga_y_sobreviven_al_borrado(modulo, administrador, visibility):
+    subir(administrador, "nota.txt", b"hola", visibility=visibility, desde="192.168.1.66")
+    assert administrador.get("/download/1", environ_base=INTRUSO).data == b"hola"
+    administrador.post("/delete/1")
+    esperados = [
+        ("192.168.1.66", "root", "subida", "nota.txt", 4),
+        ("192.168.1.66", "root", "descarga", "nota.txt", 4),
+    ]
+    assert movimientosDe(modulo) == esperados
+    cuerpo = administrador.get("/admin/registro").data.decode()
+    assert "nota.txt" in cuerpo and "Movimientos: 2." in cuerpo
+    assert "Movimientos: 0." in administrador.get("/admin/registro?ip=10.0.0.9").data.decode()
+
+
+def test_una_subida_multiple_apunta_cada_archivo(modulo, administrador):
+    administrador.post("/upload", data={
+        "files": [(io.BytesIO(b"1"), "a.txt"), (io.BytesIO(b"22"), "b.txt")],
+        "visibility": "public",
+    }, content_type="multipart/form-data")
+    assert [m[3:] for m in movimientosDe(modulo)] == [("a.txt", 1), ("b.txt", 2)]
+
+
+def test_se_apunta_el_reemplazo(modulo, administrador):
+    subir(administrador, "nota.txt", b"hola")
+    administrador.post("/replace/1", data={"file": (io.BytesIO(b"hola otra vez"), "x.txt")},
+                       content_type="multipart/form-data")
+    assert movimientosDe(modulo)[-1][2:] == ("reemplazo", "nota.txt", 13)
+
+
+def test_se_apunta_la_descarga_por_enlace_sin_sesion(modulo, administrador):
+    subir(administrador, "nota.txt", b"hola")
+    with modulo.app.app_context():
+        db = modulo.get_db()
+        token = modulo.enlaces.RepositorioEnlaces(db).crear(
+            1, 1, "1h", modulo.ahora()).token
+    anonimo = modulo.app.test_client()
+    anonimo.get(f"/s/{token}", environ_base=INTRUSO)
+    anonimo.get(f"/s/{token}/descargar", environ_base=INTRUSO)
+    assert movimientosDe(modulo)[1:] == [
+        ("192.168.1.66", "", "descarga_enlace", "nota.txt", 4)]
+
+
+@pytest.mark.parametrize("visibility", ["public", "private_me"])
+def test_una_descarga_por_trozos_cuenta_una_vez(modulo, administrador, visibility):
+    subir(administrador, "nota.txt", b"0123456789", visibility=visibility)
+    for rango in ("bytes=0-4", "bytes=5-9"):
+        assert administrador.get("/download/1", headers={"Range": rango}).status_code == 206
+    administrador.head("/download/1")
+    assert [m[2] for m in movimientosDe(modulo)] == ["subida", "descarga"]
+
+
+def test_no_se_apunta_lo_denegado_ni_la_vista_previa(modulo, administrador):
+    subir(administrador, "nota.txt", b"hola")
+    assert modulo.app.test_client().get("/download/1").status_code == 403
+    assert administrador.get("/preview/1").status_code == 200
+    assert [m[2] for m in movimientosDe(modulo)] == ["subida"]
+
+
+def test_un_fallo_al_apuntar_no_rompe_la_subida_ni_la_descarga(administrador, monkeypatch):
+    def falla(*args):
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(accesos.RepositorioArchivos, "registrar", falla)
+    subir(administrador, "nota.txt", b"hola")
+    assert administrador.get("/download/1").data == b"hola"
+
+
+def test_la_paginacion_de_archivos_es_independiente(administrador, monkeypatch):
+    monkeypatch.setattr(accesos, "MOVIMIENTOS_POR_PAGINA", 2)
+    for nombre in ("uno.txt", "dos.txt", "tres.txt"):
+        subir(administrador, nombre)
+    cuerpo = administrador.get("/admin/registro?pagina_archivos=2").data.decode()
+    assert "Página 2 de 2" in cuerpo
+    assert "uno.txt" in cuerpo and "tres.txt" not in cuerpo

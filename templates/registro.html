@@ -13,7 +13,7 @@
           <h2>Direcciones</h2>
           <p class="card-desc">
             Desde dónde se ha entrado en los últimos {{ dias_historial }} días.
-            Pulsa una dirección para ver solo sus peticiones.
+            Pulsa una dirección para ver solo sus archivos y peticiones.
           </p>
         </div>
       </div>
@@ -48,7 +48,49 @@
     </div>
   </section>
 
-  <section class="card">
+  <section class="card" id="archivos">
+    <div class="card-head">
+      <div class="card-title">
+        <div>
+          <h2>Archivos{% if ip %} de {{ ip }}{% endif %}</h2>
+          <p class="card-desc">
+            Quién ha subido y descargado cada archivo en los últimos {{ dias_historial_archivos }} días.
+            Movimientos: {{ total_archivos }}.
+          </p>
+        </div>
+      </div>
+    </div>
+    <div class="table-wrap table-plain registro-scroll">
+      <table class="file-table registro-tabla">
+        <thead>
+          <tr><th>Fecha</th><th>Dirección</th><th>Usuario</th><th>Acción</th><th>Archivo</th><th>Tamaño</th></tr>
+        </thead>
+        <tbody>
+          {% for m in movimientos %}
+            <tr>
+              <td>{{ fecha(m.logged_at) }}</td>
+              <td>{{ m.ip }}</td>
+              <td>{{ m.username or 'sin sesión' }}</td>
+              <td><span class="badge badge-{{ 'public' if m.action in ('subida', 'reemplazo') else 'diag-ok' }}">{{ etiquetas_accion.get(m.action, m.action) }}</span></td>
+              <td class="registro-ruta">{{ m.file_name }}</td>
+              <td>{{ human_size(m.size_bytes) }}</td>
+            </tr>
+          {% else %}
+            <tr><td colspan="6">No hay subidas ni descargas{% if ip %} de esa dirección{% endif %}.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% if paginas_archivos > 1 %}
+      <nav class="registro-paginas" aria-label="Páginas del registro de archivos">
+        {% if pagina_archivos > 1 %}<a class="btn btn-small" href="{{ url_for('admin_registro', ip=ip or none, pagina=pagina, pagina_archivos=pagina_archivos - 1, _anchor='archivos') }}">Más recientes</a>{% endif %}
+        <span>Página {{ pagina_archivos }} de {{ paginas_archivos }}</span>
+        {% if pagina_archivos < paginas_archivos %}<a class="btn btn-small" href="{{ url_for('admin_registro', ip=ip or none, pagina=pagina, pagina_archivos=pagina_archivos + 1, _anchor='archivos') }}">Más antiguas</a>{% endif %}
+      </nav>
+    {% endif %}
+  </section>
+
+  <section class="card" id="peticiones">
     <div class="card-head">
       <div class="card-title">
         <div>
@@ -63,7 +105,7 @@
         {% if ip %}<a class="btn btn-small" href="{{ url_for('admin_registro') }}">Ver todas</a>{% endif %}
       </form>
     </div>
-    <div class="table-wrap table-plain">
+    <div class="table-wrap table-plain registro-scroll">
       <table class="file-table registro-tabla">
         <thead>
           <tr><th>Fecha</th><th>Dirección</th><th>Usuario</th><th>Petición</th><th>Código</th><th>Tiempo</th></tr>
@@ -86,9 +128,9 @@
     </div>
     {% if paginas > 1 %}
       <nav class="registro-paginas" aria-label="Páginas del registro">
-        {% if pagina > 1 %}<a class="btn btn-small" href="{{ url_for('admin_registro', ip=ip or none, pagina=pagina - 1) }}">Más recientes</a>{% endif %}
+        {% if pagina > 1 %}<a class="btn btn-small" href="{{ url_for('admin_registro', ip=ip or none, pagina=pagina - 1, pagina_archivos=pagina_archivos, _anchor='peticiones') }}">Más recientes</a>{% endif %}
         <span>Página {{ pagina }} de {{ paginas }}</span>
-        {% if pagina < paginas %}<a class="btn btn-small" href="{{ url_for('admin_registro', ip=ip or none, pagina=pagina + 1) }}">Más antiguas</a>{% endif %}
+        {% if pagina < paginas %}<a class="btn btn-small" href="{{ url_for('admin_registro', ip=ip or none, pagina=pagina + 1, pagina_archivos=pagina_archivos, _anchor='peticiones') }}">Más antiguas</a>{% endif %}
       </nav>
     {% endif %}
   </section>

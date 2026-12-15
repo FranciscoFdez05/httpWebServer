@@ -6,6 +6,20 @@ y el versionado es [semántico](https://semver.org/lang/es/).
 `docker-update.sh` imprime la sección de la versión nueva al actualizar, así
 que el primer bloque `## [...]` de este fichero es lo que verá quien despliegue.
 
+## [2.2.3] - 2026-12-15
+
+### Añadido
+- **Registro de archivos**: *Ajustes → Registro* muestra qué IP y qué usuario
+  sube, reemplaza o descarga cada archivo, también por enlace QR. Guarda 90 días
+  y conserva el nombre aunque el archivo se borre. Las vistas previas no cuentan.
+
+### Cambiado
+- Las tablas largas del registro tienen su propio scroll, con la cabecera fija.
+
+### Al actualizar desde la 2.2.2
+- Se crea sola una tabla nueva en la base de datos; no hay variables nuevas.
+- El registro de archivos empieza vacío: lo anterior no se puede recuperar.
+
 ## [2.2.2] - 2026-12-15
 
 ### Arreglado
