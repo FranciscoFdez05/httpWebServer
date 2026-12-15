@@ -6,7 +6,7 @@
       <h1>Configuración inicial</h1>
       <p class="hint">Todavía no existe ninguna cuenta de administrador. Crea la tuya para poder gestionar usuarios y archivos.</p>
       <p class="hint">La contraseña debe tener al menos {{ min_password_length }} caracteres.</p>
-      <form method="post" class="form-box">
+      <form method="post" class="form-box" data-enviando="Creando cuenta…">
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
         <label>Usuario admin
           <input type="text" name="username" required autofocus>

@@ -31,6 +31,48 @@ def test_setup_renderiza_en_instalacion_virgen(crear_app):
     assert modulo.app.test_client().get("/setup").status_code == 200
 
 
+DATOS_ALTA = {
+    "username": "root",
+    "password": "Zk7-quimera-Lp",
+    "confirm_password": "Zk7-quimera-Lp",
+}
+
+
+def test_setup_deja_la_sesion_iniciada(crear_app):
+    cliente = crear_app(sin_admin=True).app.test_client()
+    respuesta = cliente.post("/setup", data=DATOS_ALTA, follow_redirects=True)
+    assert "Cerrar sesión" in respuesta.text
+    assert "Cuenta de administrador creada" in respuesta.text
+
+
+def test_setup_repetido_tambien_inicia_sesion(crear_app):
+    """Doble clic: la segunda petición sale sin la cookie que dio la primera."""
+    modulo = crear_app(sin_admin=True)
+    modulo.app.test_client().post("/setup", data=DATOS_ALTA)
+    respuesta = modulo.app.test_client().post("/setup", data=DATOS_ALTA, follow_redirects=True)
+    assert "Cerrar sesión" in respuesta.text
+
+
+def test_setup_simultaneo_tambien_inicia_sesion(crear_app, monkeypatch):
+    """Dos workers a la vez: ambos ven que no hay admin y uno choca al insertar."""
+    modulo = crear_app(sin_admin=True)
+    modulo.app.test_client().post("/setup", data=DATOS_ALTA)
+    respuestas = iter([False])
+    existeAdmin = modulo.admin_exists
+    monkeypatch.setattr(modulo, "admin_exists", lambda: next(respuestas, None) is not False and existeAdmin())
+    respuesta = modulo.app.test_client().post("/setup", data=DATOS_ALTA, follow_redirects=True)
+    assert "Cerrar sesión" in respuesta.text
+
+
+def test_setup_repetido_exige_la_contrasena(crear_app):
+    modulo = crear_app(sin_admin=True)
+    modulo.app.test_client().post("/setup", data=DATOS_ALTA)
+    otra = dict(DATOS_ALTA, password="Otra-clave-99", confirm_password="Otra-clave-99")
+    respuesta = modulo.app.test_client().post("/setup", data=otra, follow_redirects=True)
+    assert "Cerrar sesión" not in respuesta.text
+    assert "Usuario o contraseña incorrectos" in respuesta.text
+
+
 def test_las_paginas_cargan_el_javascript_externo(modulo, cliente):
     """Si base.html deja de incluir app.js, la interfaz se queda muerta: los
     modales no abren y el formulario de subida pierde la barra de progreso."""

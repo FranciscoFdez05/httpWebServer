@@ -6,6 +6,28 @@ y el versionado es [semántico](https://semver.org/lang/es/).
 `docker-update.sh` imprime la sección de la versión nueva al actualizar, así
 que el primer bloque `## [...]` de este fichero es lo que verá quien despliegue.
 
+## [2.2.2] - 2026-12-15
+
+### Arreglado
+- **Doble clic en la configuración inicial**: enviar dos veces el alta del
+  administrador creaba la cuenta, pero dejaba sin sesión iniciada o daba error.
+  Ahora se entra igualmente y el botón se bloquea al enviar.
+
+### Cambiado
+- **El puerto HTTPS de fábrica pasa del 7433 al 7443.**
+- *Editar archivo* se reparte en dos columnas en pantallas anchas. Si el archivo
+  no se puede editar como texto, ya no sale un panel de contenido vacío.
+- El botón *Volver a los archivos* es más grande en *Editar archivo* y en
+  *Enlace QR de descarga*.
+
+### Al actualizar desde la 2.2.1
+- No cambia la base de datos ni hay variables nuevas.
+- **Si usas el HTTPS en el 7433 sin haber elegido puerto** en el panel ni en
+  `.env`, pasa al 7443: ábrelo en el firewall (`sudo ufw allow 7443/tcp`) y
+  entra por `https://<ip>:7443`. Los enlaces y QR que lleven el 7433 dejan de
+  funcionar. Para conservarlo, pon `HTTPS_PORT=7433` en `.env` antes de
+  actualizar.
+
 ## [2.2.1] - 2026-12-15
 
 ### Arreglado

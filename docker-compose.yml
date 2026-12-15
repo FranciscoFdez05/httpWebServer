@@ -30,7 +30,7 @@ services:
       # .env, luego lo elegido en Administración → HTTPS, luego config.ini. Van
       # aquí además de en .env porque el valor del panel no está en .env.
       - PORT=${PORT:-7080}
-      - HTTPS_PORT=${HTTPS_PORT:-7433}
+      - HTTPS_PORT=${HTTPS_PORT:-7443}
       # Qué puertos vienen fijados en .env: el panel los muestra bloqueados.
       - PUERTOS_DE_ENV=${PUERTOS_DE_ENV:-}
       # Las IPs de este servidor en la LAN. Desde dentro del contenedor no se
@@ -100,7 +100,7 @@ services:
       - "${PORT:-7080}:${PORT:-7080}"
       # HTTPS, en su propio puerto. Antes de activarlo sirve solo una página
       # fija con el certificado ya emitido, para comprobar cada aparato.
-      - "${HTTPS_PORT:-7433}:${HTTPS_PORT:-7433}"
+      - "${HTTPS_PORT:-7443}:${HTTPS_PORT:-7443}"
     environment:
       - PORT=${PORT:-7080}
       - UPSTREAM=httpwebserver

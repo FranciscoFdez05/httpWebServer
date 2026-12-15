@@ -2197,6 +2197,9 @@ input[type="number"]:disabled::-webkit-inner-spin-button {
   .enlace-rejilla:has(> .enlace-nuevo) { grid-template-rows: auto 1fr; }
   .enlace-rejilla > .enlace-nuevo { grid-row: 1 / span 2; }
 }
+/* Dentro de la rejilla y en una fila propia: mide siempre lo mismo que los
+   paneles de encima, en una o en dos columnas. */
+.btn-volver { grid-column: 1 / -1; padding: 0.85rem 1.25rem; font-size: 1rem; }
 
 .enlace-copiar { display: flex; gap: 0.5rem; align-items: center; }
 .enlace-copiar input { flex: 1 1 auto; min-width: 0; font-family: ui-monospace, monospace; font-size: 0.85rem; }
@@ -2268,3 +2271,20 @@ input[type="number"]:disabled::-webkit-inner-spin-button {
   overflow-x: auto;
 }
 .editor-texto:focus { outline: none; border-color: var(--brand-from); }
+
+/* editar.html reutiliza la rejilla de share.html: el editor a la izquierda, con
+   más ancho, y Nombre y Reemplazar a la derecha. Si el archivo no es de texto
+   no hay editor y esos dos van lado a lado. */
+.editar-rejilla { max-width: 960px; }
+/* Los botones quedan a la misma altura aunque un panel tenga más texto. */
+.editar-rejilla > .form-box > .btn { margin-top: auto; }
+.editar-rejilla .editor-texto { flex: 1 1 auto; }
+
+@media (min-width: 1100px) {
+  .editar-rejilla:has(> .form-box-editor) {
+    grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+    grid-template-rows: auto 1fr;
+    max-width: none;
+  }
+  .editar-rejilla > .form-box-editor { grid-row: 1 / span 2; }
+}

@@ -7,6 +7,28 @@
       {% if file.modified_at %} · modificado <time datetime="{{ file.modified_at }}" data-hora-local>{{ file.modified_at[:16].replace('T', ' ') }}</time>{% endif %}
     </p>
 
+    {% if contenido is none %}
+      <p class="hint">{{ motivo_no_editable }}</p>
+    {% endif %}
+
+    <div class="enlace-rejilla editar-rejilla">
+    {% if contenido is not none %}
+    <form method="post" action="{{ url_for('guardarTexto', file_id=file.id) }}"
+          class="form-box form-box-editor">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <h2>Contenido</h2>
+      {# El salto de línea tras la etiqueta es a propósito: el parser de HTML
+         descarta el primero que va justo detrás de <textarea>, y sin este se
+         comería la primera línea en blanco del archivo. #}
+      <textarea name="contenido" class="editor-texto" rows="22"
+                spellcheck="false" aria-label="Contenido del archivo">
+{{ contenido }}</textarea>
+      <p class="hint">Se conservan la codificación UTF-8 y el tipo de salto de
+        línea del original. Máximo {{ edit_max_kb }} KB.</p>
+      <button type="submit" class="btn">Guardar cambios</button>
+    </form>
+    {% endif %}
+
     <form method="post" action="{{ url_for('renombrarFichero', file_id=file.id) }}"
           class="form-box form-box-wide">
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
@@ -19,25 +41,6 @@
       <p class="hint">Si cambias la extensión cambia también el tipo del archivo
         (y con él la vista previa). El enlace de descarga sigue siendo el mismo.</p>
       <button type="submit" class="btn">Renombrar</button>
-    </form>
-
-    <form method="post" action="{{ url_for('guardarTexto', file_id=file.id) }}"
-          class="form-box form-box-editor">
-      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-      <h2>Contenido</h2>
-      {% if contenido is not none %}
-        {# El salto de línea tras la etiqueta es a propósito: el parser de HTML
-           descarta el primero que va justo detrás de <textarea>, y sin este se
-           comería la primera línea en blanco del archivo. #}
-        <textarea name="contenido" class="editor-texto" rows="22"
-                  spellcheck="false" aria-label="Contenido del archivo">
-{{ contenido }}</textarea>
-        <p class="hint">Se conservan la codificación UTF-8 y el tipo de salto de
-          línea del original. Máximo {{ edit_max_kb }} KB.</p>
-        <button type="submit" class="btn">Guardar cambios</button>
-      {% else %}
-        <p class="hint">{{ motivo_no_editable }}</p>
-      {% endif %}
     </form>
 
     <form method="post" action="{{ url_for('reemplazarFichero', file_id=file.id) }}"
@@ -53,6 +56,7 @@
       <button type="submit" class="btn">Reemplazar</button>
     </form>
 
-    <a class="btn btn-small" href="{{ url_for('index') }}">Volver a la lista</a>
+    <a class="btn btn-volver" href="{{ url_for('index') }}">Volver a los archivos</a>
+    </div>
   </div>
 {% endblock %}

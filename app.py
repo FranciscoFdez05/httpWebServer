@@ -52,7 +52,7 @@ import tls
 # para etiquetar la imagen que construye (porfolio de imágenes etiquetadas =
 # poder volver atrás en segundos) y /api/health la devuelve para saber qué
 # versión está realmente en marcha, no cuál crees que desplegaste.
-__version__ = "2.2.1"
+__version__ = "2.2.2"
 
 # Explicit allowlist of MIME types that are safe to render inline (never
 # includes text/html, xml, or svg, which could execute script if previewed
@@ -1109,6 +1109,11 @@ def require_initial_setup():
 @app.route("/setup", methods=["GET", "POST"])
 def setup():
     if admin_exists():
+        # Un doble clic envía el alta dos veces y el navegador solo atiende la
+        # segunda respuesta, perdiendo la sesión que abrió la primera. Se trata
+        # como un login normal, con su contraseña y su límite de intentos.
+        if request.method == "POST":
+            return login()
         return redirect(url_for("index"))
     if request.method == "POST":
         username = request.form.get("username", "").strip()
@@ -1123,11 +1128,16 @@ def setup():
             flash("Las contraseñas no coinciden.", "error")
         else:
             db = get_db()
-            cur = db.execute(
-                "INSERT INTO users (username, password_hash, is_admin, must_change_password) "
-                "VALUES (?, ?, 1, 0)",
-                (username, generate_password_hash(password)),
-            )
+            try:
+                cur = db.execute(
+                    "INSERT INTO users (username, password_hash, is_admin, must_change_password) "
+                    "VALUES (?, ?, 1, 0)",
+                    (username, generate_password_hash(password)),
+                )
+            except sqlite3.IntegrityError:
+                # El otro worker creó la cuenta mientras aquí se calculaba el hash.
+                db.rollback()
+                return login()
             db.commit()
             # Quien acaba de teclear la contraseña no tiene por qué volver a
             # escribirla: se entra directamente con la cuenta recién creada.

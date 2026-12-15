@@ -94,7 +94,7 @@ El script se encarga de todo:
    si todavía no existe en esta máquina.
 2. 🏗️ Construye la imagen de la aplicación.
 3. 🔌 Resuelve los puertos HTTP y HTTPS (`.env`, luego lo elegido en
-   *Ajustes → Conexión y HTTPS*, luego `config.ini`: 7080 y 7433) y los exporta,
+   *Ajustes → Conexión y HTTPS*, luego `config.ini`: 7080 y 7443) y los exporta,
    para que lo que publica Docker y lo que usa la app coincidan siempre.
 4. 🚀 Levanta los dos contenedores, la aplicación y su Caddy, en segundo plano.
    La aplicación no publica ningún puerto: solo se llega a ella a través de
@@ -106,11 +106,11 @@ El script se encarga de todo:
 cp .env.example .env                                     # 1. secretos
 python3 -c "import secrets; print(secrets.token_hex(32))" # pega el valor en SECRET_KEY
 docker volume create httpWebServer                       # 2. el volumen de datos
-docker compose up -d --build                             # 3. arrancar (7080 y 7433)
+docker compose up -d --build                             # 3. arrancar (7080 y 7443)
 ```
 
 Sin el script no se aplican los puertos elegidos en el panel: Compose usa los
-de `.env` o, si no hay, 7080 y 7433.
+de `.env` o, si no hay, 7080 y 7443.
 
 ### 🐍 Sin Docker
 
@@ -217,7 +217,7 @@ Los ajustes principales:
 | Ajuste | Variable | Por defecto | Para qué |
 | --- | --- | --- | --- |
 | Puerto HTTP | `PORT` | `7080` | Siempre en claro (también se elige en el panel) |
-| Puerto HTTPS | `HTTPS_PORT` | `7433` | El del Caddy propio (también se elige en el panel) |
+| Puerto HTTPS | `HTTPS_PORT` | `7443` | El del Caddy propio (también se elige en el panel) |
 | Clave de sesión | `SECRET_KEY` | (se genera) | Firma cookies y tokens CSRF |
 | Clave maestra del cifrado | `MASTER_KEY` | (se genera en `/data/master_key`) | Cifra los archivos privados. **Si se pierde, se pierden los archivos privados** |
 | Proxy ajeno con TLS para todo | `BEHIND_PROXY` | `false` | Cookies `Secure` siempre + HSTS + IP real. **No** para el Caddy propio |
@@ -428,7 +428,7 @@ Todo se hace en **Ajustes → Conexión y HTTPS**, por orden:
 
 1. **Emitir el certificado.** Cubre solo la dirección que estás usando, las
    IPs del servidor y las que ya tuviera. Para cubrir un nombre (`nas.lan`),
-   entra por él y emite desde ahí. Emitir **no enciende nada**: el puerto HTTPS (7433)
+   entra por él y emite desde ahí. Emitir **no enciende nada**: el puerto HTTPS (7443)
    sirve solo una página de prueba.
 2. **Descargar la CA e instalarla** en cada PC y móvil. La página trae las
    instrucciones de Windows, Android, iPhone, macOS y Linux, y la huella
@@ -442,7 +442,7 @@ Todo se hace en **Ajustes → Conexión y HTTPS**, por orden:
    puerto HTTPS: si se completa sin aviso, ese aparato se fía del certificado.
    Hazlo en cada uno antes de activar.
 4. **Activar.** Se aplica al momento, sin reiniciar. Desde ahí entra por
-   `https://<ip>:7433`. El `http://<ip>:7080` **sigue funcionando** en claro,
+   `https://<ip>:7443`. El `http://<ip>:7080` **sigue funcionando** en claro,
    como acceso de rescate si algún día el certificado deja de valer. Con el
    HTTPS activo, el panel enseña un segundo QR con la dirección cifrada para
    abrirla en los aparatos que ya tienen la CA.
@@ -478,7 +478,7 @@ Detalles que evitan los tropiezos habituales:
 - `HTTPS_ENABLED=false` en `.env` es la salida de emergencia: Caddy sirve solo
   en claro aunque el panel diga activo.
 - Abre los dos puertos en el firewall del servidor:
-  `sudo ufw allow 7080/tcp && sudo ufw allow 7433/tcp`.
+  `sudo ufw allow 7080/tcp && sudo ufw allow 7443/tcp`.
 
 **Si vienes de la 1.x:** el HTTPS anterior (certificado propio servido por la
 aplicación) desaparece, y al actualizar el servidor vuelve a HTTP por el mismo

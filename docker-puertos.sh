@@ -11,12 +11,12 @@
 #   2. Lo elegido en Administración → HTTPS, en /data/tls/estado.json, dentro
 #      del volumen de datos.
 #   3. config.ini ([server] port y https_port), los valores de fábrica.
-#   4. 7080 y 7433.
+#   4. 7080 y 7443.
 #
 # Shell puro, sin python en el host, como el resto de los scripts.
 
 PUERTO_HTTP_FABRICA=7080
-PUERTO_HTTPS_FABRICA=7433
+PUERTO_HTTPS_FABRICA=7443
 
 # Valor de una clave de una sección de config.ini.
 valor_ini() {

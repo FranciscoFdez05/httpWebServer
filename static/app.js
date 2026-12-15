@@ -1862,6 +1862,22 @@
       });
     });
 
+    // Formularios que no deben enviarse dos veces: el segundo envío cancela la
+    // respuesta del primero.
+    document.querySelectorAll('form[data-enviando]').forEach(function (form) {
+      const boton = form.querySelector('button[type="submit"]');
+      const textoOriginal = boton.textContent;
+      form.addEventListener('submit', function () {
+        boton.disabled = true;
+        boton.textContent = form.dataset.enviando;
+      });
+      // Al volver con "atrás" el navegador puede restaurar el botón bloqueado.
+      window.addEventListener('pageshow', function () {
+        boton.disabled = false;
+        boton.textContent = textoOriginal;
+      });
+    });
+
     // Radios de visibilidad.
     document.querySelectorAll('input[name="visibility"]').forEach(function (radio) {
       radio.addEventListener('change', sincronizarListaUsuarios);

@@ -19,7 +19,7 @@ admin, que vive en la red interna de Compose y no se publica al host.
 
 **Dos puertos.** El HTTP (7080 de fábrica) sirve SIEMPRE en claro, también con
 el HTTPS activo: un certificado que deja de valer no deja a nadie fuera. El
-HTTPS (7433) va aparte. Los dos se pueden elegir en el panel; se guardan en
+HTTPS (7443) va aparte. Los dos se pueden elegir en el panel; se guardan en
 `/data/tls/estado.json` y los publican docker-up.sh y docker-update.sh, porque
 Docker solo abre puertos al crear el contenedor.
 
@@ -68,7 +68,7 @@ TIMEOUT_PRUEBA = 5
 CA_INTERNA = "local"
 
 PUERTO_HTTP_POR_DEFECTO = 7080
-PUERTO_HTTPS_POR_DEFECTO = 7433
+PUERTO_HTTPS_POR_DEFECTO = 7443
 # Por debajo de 1024 el contenedor necesitaría privilegios para escuchar.
 PUERTO_MIN = 1024
 PUERTO_MAX = 65535
@@ -134,8 +134,8 @@ def puertoValido(valor) -> int | None:
         El puerto, o None si no es un entero entre PUERTO_MIN y PUERTO_MAX.
 
     Example:
-        >>> puertoValido("7433"), puertoValido(80), puertoValido(True)
-        (7433, None, None)
+        >>> puertoValido("7443"), puertoValido(80), puertoValido(True)
+        (7443, None, None)
     """
     # bool es subclase de int: True no puede colarse como puerto 1.
     if isinstance(valor, bool):
@@ -328,7 +328,7 @@ def normalizarNombres(nombres) -> list[str]:
         Nombres en minúsculas, sin esquema, ruta ni puerto, únicos y válidos.
 
     Example:
-        >>> normalizarNombres(["https://192.168.1.50:7433/", "Servidor.LAN", "a b"])
+        >>> normalizarNombres(["https://192.168.1.50:7443/", "Servidor.LAN", "a b"])
         ['192.168.1.50', 'servidor.lan']
     """
     if isinstance(nombres, str):
@@ -384,7 +384,7 @@ def cubre(nombres: list[str], nombre: str) -> bool:
         nada que objetar.
 
     Example:
-        >>> cubre(["*.casa.lan"], "nas.casa.lan:7433")
+        >>> cubre(["*.casa.lan"], "nas.casa.lan:7443")
         True
     """
     objetivo = normalizarNombres([nombre])

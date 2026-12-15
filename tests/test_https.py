@@ -205,7 +205,7 @@ def servicio(tmp_path, caddy=None, **config):
 
 def test_normalizar_acepta_urls_y_quita_puerto_y_duplicados():
     assert tls.normalizarNombres(
-        ["https://192.168.1.50:7433/admin", "Servidor.LAN.", "servidor.lan", "[fe80::1]:7080"]
+        ["https://192.168.1.50:7443/admin", "Servidor.LAN.", "servidor.lan", "[fe80::1]:7080"]
     ) == ["192.168.1.50", "servidor.lan", "fe80::1"]
 
 
@@ -229,7 +229,7 @@ def test_normalizar_descarta_lo_que_podria_inyectar_en_el_caddyfile(malicioso):
 
 def test_cubre_con_localhost_siempre_y_comodin_de_una_etiqueta():
     assert tls.cubre(["192.168.1.50"], "localhost:7080")
-    assert tls.cubre(["192.168.1.50"], "192.168.1.50:7433")
+    assert tls.cubre(["192.168.1.50"], "192.168.1.50:7443")
     assert not tls.cubre(["192.168.1.50"], "192.168.1.51")
     assert tls.cubre(["*.casa.lan"], "nas.casa.lan")
     assert not tls.cubre(["*.casa.lan"], "casa.lan")
@@ -250,7 +250,7 @@ def test_nombre_por_defecto_prefiere_la_ip_de_la_lan():
 
 
 @pytest.mark.parametrize("valor, esperado", [
-    ("7433", 7433), (7080, 7080), (80, None), (70000, None), ("x", None), (True, None), (None, None),
+    ("7443", 7443), (7080, 7080), (80, None), (70000, None), ("x", None), (True, None), (None, None),
 ])
 def test_puerto_valido(valor, esperado):
     assert tls.puertoValido(valor) == esperado
@@ -259,14 +259,14 @@ def test_puerto_valido(valor, esperado):
 # ── Caddyfile ─────────────────────────────────────────────────────────────────
 
 def _caddyfile(modo, nombres=("192.168.1.50",)):
-    return tls.construirCaddyfile(list(nombres), 7080, 7433, "httpwebserver", modo)
+    return tls.construirCaddyfile(list(nombres), 7080, 7443, "httpwebserver", modo)
 
 
 def test_modo_claro_no_tiene_tls_ni_puerto_https():
     texto = _caddyfile("claro")
     assert "auto_https off" in texto
     assert "tls internal" not in texto
-    assert ":7433" not in texto
+    assert ":7443" not in texto
     assert "reverse_proxy httpwebserver:7080" in texto
 
 
@@ -283,7 +283,7 @@ def test_modo_prueba_emite_pero_no_sirve_la_aplicacion_por_https():
 def test_modo_activo_sirve_la_aplicacion_por_los_dos_puertos():
     texto = _caddyfile("activo")
     assert texto.count("reverse_proxy httpwebserver:7080") == 2
-    assert "https://192.168.1.50:7433, https://localhost:7433, https://127.0.0.1:7433 {" in texto
+    assert "https://192.168.1.50:7443, https://localhost:7443, https://127.0.0.1:7443 {" in texto
     assert "default_sni 192.168.1.50" in texto
     assert "disable_redirects" in texto
 
@@ -337,10 +337,10 @@ def test_estado_corrupto_no_tumba_nada(tmp_path):
 def test_estado_ignora_puertos_editados_a_mano_fuera_de_rango(tmp_path):
     almacen = tls.AlmacenEstado(str(tmp_path))
     almacen.directorio.mkdir()
-    almacen.fichero.write_text('{"puertoHttp": 80, "puertoHttps": "7433"}', encoding="utf-8")
+    almacen.fichero.write_text('{"puertoHttp": 80, "puertoHttps": "7443"}', encoding="utf-8")
     estado = almacen.leer()
     assert estado["puertoHttp"] is None
-    assert estado["puertoHttps"] == 7433
+    assert estado["puertoHttps"] == 7443
 
 
 def test_guardar_no_deja_temporales(tmp_path):
@@ -437,7 +437,7 @@ def test_reemitir_con_el_https_activo_lo_mantiene_activo(tmp_path, ca):
     s.activar("192.168.1.50")
     s.emitirCertificado(["192.168.1.50", "192.168.1.60"], "192.168.1.50")
     assert s.httpsActivo() is True
-    assert "192.168.1.60:7433" in caddy.ultima and "respond" not in caddy.ultima
+    assert "192.168.1.60:7443" in caddy.ultima and "respond" not in caddy.ultima
 
 
 def test_reemitir_activo_sin_la_direccion_actual_se_rechaza(tmp_path, ca):
@@ -479,17 +479,17 @@ def test_levantar_comprobacion_recarga_la_pagina_de_prueba(tmp_path, ca):
         s.levantarComprobacion()
     s.emitirCertificado(["192.168.1.50"], "192.168.1.50")
     s.converger()                       # tras un reinicio: modo claro
-    assert ":7433" not in caddy.ultima
-    assert s.levantarComprobacion() == 7433
+    assert ":7443" not in caddy.ultima
+    assert s.levantarComprobacion() == 7443
     assert "respond" in caddy.ultima
 
 
 def test_elegir_puertos(tmp_path, ca):
-    s = servicio(tmp_path, CaddyFalso(ca[0]), puertoHttp=7080, puertoHttps=7433)
+    s = servicio(tmp_path, CaddyFalso(ca[0]), puertoHttp=7080, puertoHttps=7443)
     with pytest.raises(tls.ErrorValidacion):
         s.elegirPuertos("7080", "7080")
     with pytest.raises(tls.ErrorValidacion):
-        s.elegirPuertos("80", "7433")
+        s.elegirPuertos("80", "7443")
     s.elegirPuertos("8080", "8443")
     assert (s.puertoHttpPedido(), s.puertoHttpsPedido()) == (8080, 8443)
     assert s.puertosPendientes() is True
@@ -501,7 +501,7 @@ def test_con_el_https_activo_su_puerto_no_cambia(tmp_path, ca):
     s.activar("192.168.1.50")
     with pytest.raises(tls.ErrorConflicto):
         s.elegirPuertos("7080", "7444")
-    s.elegirPuertos("7090", "7433")     # el HTTP sí
+    s.elegirPuertos("7090", "7443")     # el HTTP sí
     assert s.puertoHttpPedido() == 7090
 
 
@@ -568,7 +568,7 @@ def test_es_loopback(nombre, esperado):
 
 def test_origen_pone_corchetes_a_ipv6():
     assert tls.origen("http", "192.168.1.50", 7080) == "http://192.168.1.50:7080"
-    assert tls.origen("https", "fe80::1", 7433) == "https://[fe80::1]:7433"
+    assert tls.origen("https", "fe80::1", 7443) == "https://[fe80::1]:7443"
 
 
 def test_huella_en_pares():
@@ -590,23 +590,23 @@ def test_url_de_la_ca_sin_direccion_valida(tmp_path, ca):
 
 
 def test_origen_https_solo_con_el_https_activo(tmp_path, ca):
-    s = servicio(tmp_path, CaddyFalso(ca[0]), lanIps=("192.168.1.50",), puertoHttps=7433)
+    s = servicio(tmp_path, CaddyFalso(ca[0]), lanIps=("192.168.1.50",), puertoHttps=7443)
     assert s.origenHttps("192.168.1.50") is None
     s.emitirCertificado(["192.168.1.50"], "192.168.1.50")
     assert s.origenHttps("192.168.1.50") is None                # emitido, sin activar
     s.activar("192.168.1.50")
-    assert s.origenHttps("192.168.1.50") == "https://192.168.1.50:7433"
+    assert s.origenHttps("192.168.1.50") == "https://192.168.1.50:7443"
 
 
 def test_origen_https_usa_un_nombre_cubierto(tmp_path, ca):
-    s = servicio(tmp_path, CaddyFalso(ca[0]), lanIps=("192.168.1.50",), puertoHttps=7433)
+    s = servicio(tmp_path, CaddyFalso(ca[0]), lanIps=("192.168.1.50",), puertoHttps=7443)
     s.emitirCertificado(["192.168.1.50", "nas.lan"], "192.168.1.50")
     s.activar("192.168.1.50")
-    assert s.origenHttps("nas.lan") == "https://nas.lan:7433"
+    assert s.origenHttps("nas.lan") == "https://nas.lan:7443"
     # Una dirección que el certificado no cubre daría aviso: se cambia por la de defecto.
-    assert s.origenHttps("10.0.0.9") == "https://192.168.1.50:7433"
-    assert s.origenHttps("localhost") == "https://localhost:7433"
-    assert s.origenHttps("localhost", otroAparato=True) == "https://192.168.1.50:7433"
+    assert s.origenHttps("10.0.0.9") == "https://192.168.1.50:7443"
+    assert s.origenHttps("localhost") == "https://localhost:7443"
+    assert s.origenHttps("localhost", otroAparato=True) == "https://192.168.1.50:7443"
 
 
 def test_origen_https_bloqueado_por_env(tmp_path, ca):
@@ -792,9 +792,9 @@ def test_comprobar_en_este_aparato(con_caddy):
     assert "comprobar=1" in respuesta.headers["Location"]
 
     pagina = cliente.get("/admin/https?comprobar=1", base_url=base)
-    assert 'data-url="https://192.168.1.50:7433/api/health"' in pagina.data.decode()
+    assert 'data-url="https://192.168.1.50:7443/api/health"' in pagina.data.decode()
     # La CSP abre exactamente ese origen para el fetch, y nada más.
-    assert "connect-src 'self' https://192.168.1.50:7433" in pagina.headers["Content-Security-Policy"]
+    assert "connect-src 'self' https://192.168.1.50:7443" in pagina.headers["Content-Security-Policy"]
 
 
 def test_el_diagnostico_se_pinta(con_caddy):
@@ -910,7 +910,7 @@ def test_con_proxy_ajeno_todo_es_secure_y_hay_hsts(crear_app):
 SH = shutil.which("sh")
 
 
-def _resolver(tmp_path, env="", estado=None, config_ini="[server]\nport = 7080\nhttps_port = 7433\n"):
+def _resolver(tmp_path, env="", estado=None, config_ini="[server]\nport = 7080\nhttps_port = 7443\n"):
     (tmp_path / "config.ini").write_text(config_ini, encoding="utf-8")
     (tmp_path / ".env").write_text(env, encoding="utf-8")
     fichero_estado = tmp_path / "estado.json"
@@ -928,7 +928,7 @@ def _resolver(tmp_path, env="", estado=None, config_ini="[server]\nport = 7080\n
 
 @pytest.mark.skipif(SH is None, reason="hace falta un sh para probar los scripts")
 def test_scripts_usan_config_ini_por_defecto(tmp_path):
-    assert _resolver(tmp_path) == ["7080", "7433"]
+    assert _resolver(tmp_path) == ["7080", "7443"]
 
 
 @pytest.mark.skipif(SH is None, reason="hace falta un sh para probar los scripts")
@@ -949,7 +949,7 @@ def test_scripts_env_manda_sobre_el_panel(tmp_path):
 
 @pytest.mark.skipif(SH is None, reason="hace falta un sh para probar los scripts")
 def test_scripts_nunca_publican_el_mismo_puerto_dos_veces(tmp_path):
-    assert _resolver(tmp_path, env="PORT=7433\n")[:2] == ["7433", "7434"]
+    assert _resolver(tmp_path, env="PORT=7443\n")[:2] == ["7443", "7444"]
 
 
 def test_un_host_manipulado_no_cuela_directivas_en_la_csp(con_caddy):
@@ -996,7 +996,7 @@ def test_con_el_https_activo_hay_qr_de_la_direccion_cifrada(con_caddy):
     cliente.post("/admin/https", data={"accion": "activar"}, base_url=base)
     cuerpo = cliente.get("/admin/https", base_url=base).data.decode()
     assert cuerpo.count('class="qr"') == 2
-    assert "https://192.168.1.50:7433/" in cuerpo
+    assert "https://192.168.1.50:7443/" in cuerpo
 
 
 def test_login_sin_https_avisa_de_que_va_en_claro(modulo):
@@ -1009,7 +1009,7 @@ def test_login_por_http_con_https_activo_enlaza_al_cifrado(con_caddy):
     con_caddy.TLS.activar("192.168.1.50")
     cuerpo = con_caddy.app.test_client().get(
         "/login", base_url="http://192.168.1.50:7080").data.decode()
-    assert 'href="https://192.168.1.50:7433/login"' in cuerpo
+    assert 'href="https://192.168.1.50:7443/login"' in cuerpo
     assert "Conexión sin cifrar" not in cuerpo
 
 
@@ -1017,7 +1017,7 @@ def test_login_por_https_no_avisa(con_caddy):
     con_caddy.TLS.emitirCertificado(["192.168.1.50"], "192.168.1.50")
     con_caddy.TLS.activar("192.168.1.50")
     cuerpo = con_caddy.app.test_client().get(
-        "/login", base_url="https://192.168.1.50:7433").data.decode()
+        "/login", base_url="https://192.168.1.50:7443").data.decode()
     assert "sin cifrar" not in cuerpo
 
 
@@ -1033,4 +1033,4 @@ def test_un_host_manipulado_no_entra_en_el_enlace_del_login(con_caddy):
     cuerpo = con_caddy.app.test_client().get(
         "/login", headers={"Host": "evil.example\"><script>:7080"}).data.decode()
     assert "evil" not in cuerpo
-    assert 'href="https://192.168.1.50:7433/login"' in cuerpo
+    assert 'href="https://192.168.1.50:7443/login"' in cuerpo
