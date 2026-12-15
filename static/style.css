@@ -248,6 +248,108 @@ button.version-chip:hover { color: var(--text); border-color: var(--accent); }
 .version-progreso-ok { border-color: var(--green-dark); color: var(--green); }
 .version-progreso-fallo { border-color: var(--red-dark); color: var(--red); }
 .version-progreso small { display: block; margin-top: 0.3rem; color: var(--text-muted); overflow-wrap: anywhere; }
+/* Con una actualización en curso, pinchar el estado reabre la ventana. */
+.version-progreso[role="button"] { cursor: pointer; }
+.version-progreso[role="button"]:hover { border-color: var(--accent); }
+
+/* ── Ventana de actualización ────────────────────────────────────────────── */
+.modal-actualizacion { max-width: 520px; }
+.act-versiones {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 1rem;
+  margin-bottom: 0.9rem;
+}
+.act-version {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  min-width: 7rem;
+  padding: 0.55rem 0.9rem;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg-panel-alt);
+}
+.act-version span { font-size: 0.75rem; color: var(--text-muted); text-transform: uppercase; }
+.act-version strong { font-size: 1.1rem; font-variant-numeric: tabular-nums; }
+.act-flecha { color: var(--text-muted); font-size: 1.2rem; }
+.act-resumen { margin: 0 0 0.9rem; color: var(--text); font-size: 0.92rem; }
+
+.act-progreso { display: flex; flex-direction: column; gap: 0.5rem; margin-bottom: 0.9rem; }
+.act-progreso[hidden] { display: none; }
+.act-barra {
+  height: 8px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+}
+.act-barra-relleno {
+  width: 0;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--accent);
+  transition: width 0.5s ease, background 0.2s;
+}
+.act-barra.ok .act-barra-relleno { background: var(--green); }
+.act-barra.fallo .act-barra-relleno { background: var(--red); }
+.act-progreso-fila {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.75rem;
+  font-size: 0.85rem;
+  color: var(--text);
+}
+.act-tiempo { flex-shrink: 0; color: var(--text-muted); font-variant-numeric: tabular-nums; }
+
+.act-pasos { display: flex; flex-direction: column; gap: 2px; margin: 0.25rem 0 0; padding: 0; list-style: none; }
+.act-pasos li {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  padding: 0.25rem 0.1rem;
+  font-size: 0.85rem;
+  color: var(--text-muted);
+}
+.act-pasos li::before {
+  content: "";
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+  box-sizing: border-box;
+  border: 1.5px solid var(--border);
+  border-radius: 50%;
+}
+.act-pasos li.hecho { color: var(--text); }
+.act-pasos li.hecho::before {
+  border-color: var(--green);
+  background: var(--green)
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 14 14'%3E%3Cpath d='M3.5 7.2 6 9.5l4.5-5' fill='none' stroke='white' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E")
+    center / 100% no-repeat;
+}
+.act-pasos li.actual { color: var(--text); font-weight: 600; }
+.act-pasos li.actual::before {
+  border-color: var(--accent);
+  border-top-color: transparent;
+  animation: act-gira 0.8s linear infinite;
+}
+.act-pasos li.fallo { color: var(--red); }
+.act-pasos li.fallo::before { border-color: var(--red); background: var(--red); }
+.act-paso-tiempo { margin-left: auto; font-weight: 400; color: var(--text-muted); font-variant-numeric: tabular-nums; }
+@keyframes act-gira { to { transform: rotate(360deg); } }
+
+.act-aviso { margin-bottom: 0.9rem; overflow-wrap: anywhere; }
+.act-aviso[hidden], .act-nota[hidden] { display: none; }
+.act-nota { margin: 0 0 0.9rem; font-size: 0.82rem; color: var(--text-muted); }
+.act-acciones { display: flex; justify-content: flex-end; gap: 0.5rem; flex-wrap: wrap; }
+.act-acciones .btn[hidden] { display: none; }
+.act-acciones .btn:disabled { opacity: 0.6; cursor: wait; }
+
+@media (prefers-reduced-motion: reduce) {
+  .act-barra-relleno { transition: none; }
+  .act-pasos li.actual::before { border-top-color: var(--accent); animation: none; }
+}
 
 .topbar nav {
   display: flex;

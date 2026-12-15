@@ -345,7 +345,12 @@ Para reconstruir sin traer cambios: `./docker-update.sh --sin-pull`.
 Un administrador puede actualizar desde el desplegable de versión de la barra
 superior: *Comprobar versiones* consulta el `app.py` publicado en la rama
 `main` de GitHub y, si hay una versión más nueva, aparece **Actualizar ahora**.
-El panel va enseñando el paso en curso y recarga la página al terminar.
+Al pulsarlo se abre una ventana con la versión instalada y la nueva; al
+confirmar, muestra la lista de pasos (petición, recogida por el vigilante,
+copia de la base de datos, descarga, construcción, reinicio y comprobación)
+con una barra de progreso y el tiempo de cada uno, y recarga la página al
+terminar. Se puede cerrar a mitad: la actualización sigue en el servidor y
+pinchando el estado en el desplegable se vuelve a abrir.
 
 La web no actualiza nada por sí misma (dentro del contenedor no hay Docker ni
 repositorio, y el script reinicia el propio contenedor). Deja una petición en

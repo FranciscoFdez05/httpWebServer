@@ -39,6 +39,14 @@ que el primer bloque `## [...]` de este fichero es lo que verá quien despliegue
 - Nuevas variables: `MASTER_KEY`, `EDIT_MAX_KB` y `SHARE_LINKS_ENABLED`.
 - Dependencia nueva: `segno` (generación de los QR).
 
+### Cambiado
+- **Actualizar desde la web en una ventana**: *Actualizar ahora* abre una
+  ventana con la versión instalada y la nueva en lugar del aviso del
+  navegador. Al confirmar enseña los pasos de la actualización uno a uno
+  (con su tiempo y una barra de progreso), avisa si el vigilante no recoge la
+  petición y, si falla, deja el motivo a la vista. Se puede cerrar y reabrir
+  desde el desplegable de versión sin cortar la actualización.
+
 ### Arreglado
 - La vista previa de un archivo cifrado anuncia `Accept-Ranges: bytes` también
   en la respuesta completa, para que el reproductor sepa que puede adelantar.

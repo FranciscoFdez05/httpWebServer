@@ -1152,92 +1152,349 @@
   // un minuto y ejecuta docker-update.sh, que va dejando la fase en curso. Aquí
   // se sondea ese estado mientras dura. A mitad, el servidor se reinicia y las
   // consultas fallan un rato: eso es lo esperado, no un error.
-  const FASES_ACTUALIZACION = {
-    comprobando: 'Comprobando el servidor…',
-    copia: 'Haciendo copia de seguridad de la base de datos…',
-    descargando: 'Descargando la versión nueva…',
-    construyendo: 'Construyendo la versión nueva (puede tardar unos minutos)…',
-    levantando: 'Reiniciando el servidor…',
-    esperando: 'Esperando a que la versión nueva responda…',
-    correcta: 'Versión nueva en marcha.',
-    volviendo: 'La versión nueva no arrancó: volviendo a la anterior…',
-  };
+  //
+  // Todo se ve en una ventana (#actualizacion-overlay): primero qué se va a
+  // instalar y, al confirmar, la lista de pasos con su barra. Los pasos no se
+  // inventan: cada uno lo anuncia docker-update.sh con su fase. Lo único
+  // estimado es cuánto avanza la barra DENTRO de un paso, que se acerca a su
+  // final sin llegar mientras el servidor no diga que ha pasado al siguiente.
+  //
+  // `clave` es la fase de docker-update.sh (salvo las dos primeras, que son de
+  // la web y del vigilante). `peso`: parte de la barra. `estimado`: segundos
+  // típicos, solo para que la barra se mueva dentro del paso.
+  const PASOS_ACTUALIZACION = [
+    {clave: 'solicitud', texto: 'Enviar la petición al servidor', peso: 2, estimado: 2},
+    {clave: 'recogida', texto: 'El vigilante del servidor la recoge', peso: 8, estimado: 30},
+    {clave: 'comprobando', texto: 'Comprobar el servidor', peso: 3, estimado: 5},
+    {clave: 'copia', texto: 'Copia de seguridad de la base de datos', peso: 5, estimado: 10},
+    {clave: 'descargando', texto: 'Descargar la versión nueva', peso: 8, estimado: 15},
+    {clave: 'construyendo', texto: 'Construir la imagen', peso: 50, estimado: 150},
+    {clave: 'levantando', texto: 'Reiniciar el servidor', peso: 10, estimado: 20},
+    {clave: 'esperando', texto: 'Comprobar que la versión nueva responde', peso: 10, estimado: 20},
+    {clave: 'correcta', texto: 'Versión nueva en marcha', peso: 4, estimado: 1},
+  ];
+  const PASO_ACTUALIZACION = {};
+  PASOS_ACTUALIZACION.forEach(function (p, i) { PASO_ACTUALIZACION[p.clave] = i; });
   const SONDEO_ACTUALIZACION_MS = 3000;
+  // Algo más que la espera máxima del servidor (30 min por defecto): pasado
+  // esto sin un resultado, la actualización ya no va a contar nada más.
+  const SIN_NOTICIAS_ACTUALIZACION_MS = 35 * 60 * 1000;
+  // El vigilante pasa cada 30 s: el doble y algo sin recogerla ya es raro.
+  const RECOGIDA_LENTA_MS = 75 * 1000;
+  // Margen entre el reloj del contenedor y el del host al comparar fechas.
+  const MARGEN_RELOJ_MS = 2000;
+
+  function relojMinutos(ms) {
+    const s = Math.max(0, Math.round(ms / 1000));
+    return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
+  }
 
   function crearPanelActualizacion(url, el) {
     const versionInicial = el.instalada.textContent.trim();
-    let temporizador = null;
-    // Solo se enseña el resultado de una actualización vista en esta página:
-    // el de una de hace días no le dice nada a quien abre el desplegable.
-    let seguida = false;
+    const v = {
+      instalada: document.getElementById('act-instalada'),
+      destino: document.getElementById('act-destino'),
+      resumen: document.getElementById('act-resumen'),
+      progreso: document.getElementById('act-progreso'),
+      barra: document.getElementById('act-barra'),
+      relleno: document.getElementById('act-relleno'),
+      fase: document.getElementById('act-fase'),
+      tiempo: document.getElementById('act-tiempo'),
+      pasos: document.getElementById('act-pasos'),
+      aviso: document.getElementById('act-aviso'),
+      nota: document.getElementById('act-nota'),
+      cancelar: document.getElementById('act-cancelar'),
+      cerrar: document.getElementById('act-cerrar'),
+      confirmar: document.getElementById('act-confirmar'),
+      recargar: document.getElementById('act-recargar'),
+    };
+    // Solo se sigue (y se enseña el resultado de) una actualización vista en
+    // esta página: la de hace días no le dice nada a quien abre el desplegable.
+    const seg = {
+      activo: false,
+      desde: null,
+      inicio: 0,
+      paso: -1,
+      inicioPaso: 0,
+      duraciones: [],
+      resultado: null,
+      detalle: '',
+      sinRespuesta: false,
+      volviendo: false,
+      destino: '',
+    };
+    let ticker = null;
+    let sondeo = null;
 
-    const pintar = function (texto, clase, detalle) {
+    const mostrarBotones = function (visibles) {
+      ['cancelar', 'cerrar', 'confirmar', 'recargar'].forEach(function (nombre) {
+        v[nombre].hidden = visibles.indexOf(nombre) === -1;
+      });
+    };
+
+    const avisar = function (texto) {
+      v.aviso.textContent = texto || '';
+      v.aviso.hidden = !texto;
+    };
+
+    const anotar = function (texto) {
+      v.nota.textContent = texto || '';
+      v.nota.hidden = !texto;
+    };
+
+    // ── Ventana: confirmar ─────────────────────────────────────────────────
+    const pintarConfirmar = function () {
+      const destino = el.ultima.textContent.trim();
+      v.instalada.textContent = versionInicial;
+      v.destino.textContent = destino;
+      v.resumen.textContent = 'Se descargará la versión ' + destino + ', se reconstruirá y se ' +
+        'reiniciará el servidor. Durante unos minutos no se podrá usar.';
+      v.progreso.hidden = true;
+      avisar('');
+      anotar('Antes se hace una copia de la base de datos. Si la versión nueva no arranca, ' +
+        'el servidor vuelve solo a la anterior.');
+      v.confirmar.disabled = false;
+      mostrarBotones(['cancelar', 'confirmar']);
+    };
+
+    // ── Seguimiento ────────────────────────────────────────────────────────
+    const irAPaso = function (indice) {
+      if (indice <= seg.paso) return;
+      const ahora = Date.now();
+      // Los pasos que el servidor se salta se dan por hechos sin tiempo propio.
+      for (let i = Math.max(seg.paso, 0); i < indice; i++) {
+        if (seg.duraciones[i] === undefined) {
+          seg.duraciones[i] = i === seg.paso ? ahora - seg.inicioPaso : null;
+        }
+      }
+      seg.paso = indice;
+      seg.inicioPaso = ahora;
+    };
+
+    const porcentaje = function () {
+      if (seg.resultado === 'ok') return 100;
+      const total = PASOS_ACTUALIZACION.reduce(function (s, p) { return s + p.peso; }, 0);
+      let hecho = 0;
+      for (let i = 0; i < seg.paso; i++) hecho += PASOS_ACTUALIZACION[i].peso;
+      const paso = PASOS_ACTUALIZACION[seg.paso];
+      if (paso) {
+        const t = (Date.now() - seg.inicioPaso) / 1000;
+        hecho += paso.peso * Math.min(0.92, 1 - Math.exp(-t / paso.estimado));
+      }
+      return Math.min(99, Math.round((hecho / total) * 100));
+    };
+
+    const textoFase = function () {
+      if (seg.resultado === 'ok') return 'Actualizado a la versión ' + seg.detalle + '.';
+      if (seg.resultado === 'fallo') return 'La actualización falló.';
+      if (seg.volviendo) return 'La versión nueva no arrancó: volviendo a la anterior…';
+      if (seg.sinRespuesta) return 'Reiniciando: el servidor no responde mientras tanto…';
+      const paso = PASOS_ACTUALIZACION[seg.paso];
+      return paso ? paso.texto + '…' : '';
+    };
+
+    const crearPaso = function (paso, i) {
+      const li = document.createElement('li');
+      const hecho = i < seg.paso || (i === seg.paso && seg.resultado === 'ok');
+      const enCurso = i === seg.paso && !seg.resultado;
+      const fallido = i === seg.paso && seg.resultado === 'fallo';
+      li.className = hecho ? 'hecho' : enCurso ? 'actual' : fallido ? 'fallo' : 'pendiente';
+      const texto = document.createElement('span');
+      texto.textContent = paso.texto;
+      const tiempo = document.createElement('span');
+      tiempo.className = 'act-paso-tiempo';
+      const dur = enCurso ? Date.now() - seg.inicioPaso : seg.duraciones[i];
+      if (dur) tiempo.textContent = relojMinutos(dur);
+      li.append(texto, tiempo);
+      return li;
+    };
+
+    // El desplegable también dice cómo va, y pinchándolo reabre la ventana.
+    const pintarPanel = function () {
       el.progreso.hidden = false;
-      el.progreso.className = 'version-progreso' + (clase ? ' version-progreso-' + clase : '');
-      el.progreso.textContent = texto;
-      if (detalle) {
-        const nota = document.createElement('small');
-        nota.textContent = detalle;
-        el.progreso.appendChild(nota);
+      el.progreso.className = 'version-progreso' +
+        (seg.resultado ? ' version-progreso-' + seg.resultado : '');
+      el.progreso.textContent = textoFase();
+      el.progreso.setAttribute('role', 'button');
+      el.progreso.tabIndex = 0;
+      el.progreso.title = 'Ver el progreso';
+    };
+
+    const pintarProgreso = function () {
+      const pct = porcentaje();
+      v.barra.classList.toggle('ok', seg.resultado === 'ok');
+      v.barra.classList.toggle('fallo', seg.resultado === 'fallo' || seg.volviendo);
+      v.barra.setAttribute('aria-valuenow', String(pct));
+      v.relleno.style.width = (seg.resultado === 'fallo' ? 100 : pct) + '%';
+      v.fase.textContent = textoFase();
+      const total = seg.resultado
+        ? seg.duraciones.reduce(function (a, d) { return a + (d || 0); }, 0)
+        : Date.now() - seg.inicio;
+      v.tiempo.textContent = (seg.resultado ? '' : pct + ' % · ') + relojMinutos(total);
+      v.pasos.replaceChildren.apply(v.pasos, PASOS_ACTUALIZACION.map(crearPaso));
+      pintarPanel();
+    };
+
+    const pintarModoProgreso = function () {
+      v.instalada.textContent = versionInicial;
+      v.destino.textContent = seg.destino || el.ultima.textContent.trim();
+      v.progreso.hidden = false;
+      if (seg.resultado === 'ok') {
+        v.resumen.textContent = 'Instalada. La página se recargará en unos segundos.';
+        avisar('');
+        anotar('');
+        mostrarBotones(['recargar']);
+      } else if (seg.resultado === 'fallo') {
+        v.resumen.textContent = 'No se ha cambiado nada: la versión anterior sigue en marcha. ' +
+          'Detalle en logs/actualizacion.log del servidor.';
+        avisar(seg.detalle);
+        anotar('');
+        mostrarBotones(['cerrar']);
+      } else {
+        v.resumen.textContent = 'Instalando en el servidor…';
+        anotar('Puedes cerrar esta ventana: la actualización sigue en el servidor, y ' +
+          'pinchando el estado en el desplegable de la versión se vuelve a abrir.');
+        mostrarBotones(['cerrar']);
+      }
+      pintarProgreso();
+    };
+
+    const terminar = function (resultado, detalle) {
+      if (resultado === 'ok') irAPaso(PASO_ACTUALIZACION.correcta);
+      seg.duraciones[seg.paso] = Date.now() - seg.inicioPaso;
+      seg.resultado = resultado;
+      seg.detalle = detalle || '';
+      seg.activo = false;
+      clearInterval(ticker);
+      clearTimeout(sondeo);
+      ticker = sondeo = null;
+      pintarModoProgreso();
+      el.actualizar.textContent = 'Actualizar ahora';
+      if (resultado === 'ok') {
+        setTimeout(function () { window.location.reload(); }, 3000);
       }
     };
 
-    const programar = function () {
-      clearTimeout(temporizador);
-      temporizador = setTimeout(refrescar, SONDEO_ACTUALIZACION_MS);
+    // Solo cuenta lo posterior a la petición: los ficheros de fase y de estado
+    // se quedan de la vez anterior.
+    const posterior = function (momento) {
+      if (!momento) return false;
+      const t = Date.parse(momento);
+      return seg.desde === null || !isFinite(t) || t >= seg.desde - MARGEN_RELOJ_MS;
     };
 
-    const pintarEstado = function (d) {
-      if (d.enMarcha || d.pendiente) {
-        seguida = true;
-        el.actualizar.hidden = true;
-        el.manual.hidden = true;
-        const fase = d.enMarcha && d.fase ? FASES_ACTUALIZACION[d.fase.fase] : null;
-        pintar(d.enMarcha ? (fase || 'Actualizando…')
-          : 'Petición enviada. El servidor la recogerá en menos de un minuto…');
-        programar();
+    const avanzar = function (d) {
+      if (!seg.activo) return;
+      if (Date.now() - seg.inicio > SIN_NOTICIAS_ACTUALIZACION_MS) {
+        terminar('fallo', 'Sin noticias del servidor en 35 minutos.');
         return;
       }
-      if (!seguida || !d.ultimo) return;
-      if (d.ultimo.estado === 'ok' && d.instalada !== versionInicial) {
-        pintar('Actualizado a la versión ' + d.instalada + '. Recargando…', 'ok');
-        setTimeout(function () { window.location.reload(); }, 3000);
-      } else if (d.ultimo.estado === 'ok') {
-        pintar('La actualización terminó, pero sigue en marcha la ' + d.instalada + '.', 'fallo',
-          d.ultimo.detalle);
-      } else if (d.ultimo.estado === 'fallo') {
-        pintar('La actualización falló (código ' + d.ultimo.codigo + '). El servidor sigue con la ' +
-          d.instalada + '. Detalle en logs/actualizacion.log del servidor.', 'fallo', d.ultimo.detalle);
+      if (!d) {
+        // El contenedor se ha parado: docker compose lo está recreando.
+        seg.sinRespuesta = true;
+        if (seg.paso >= PASO_ACTUALIZACION.recogida && seg.paso < PASO_ACTUALIZACION.levantando) {
+          irAPaso(PASO_ACTUALIZACION.levantando);
+        }
+        return;
       }
-      seguida = false;
+      seg.sinRespuesta = false;
+
+      if (d.instalada && d.instalada !== versionInicial) {
+        terminar('ok', d.instalada);
+        return;
+      }
+      const ultimo = d.ultimo;
+      if (ultimo && posterior(ultimo.momento)) {
+        if (ultimo.estado === 'ok') {
+          terminar('fallo', 'La actualización terminó, pero sigue en marcha la ' +
+            d.instalada + '. ' + (ultimo.detalle || ''));
+          return;
+        }
+        if (ultimo.estado === 'fallo') {
+          terminar('fallo', 'Código ' + ultimo.codigo + '. ' + (ultimo.detalle || ''));
+          return;
+        }
+        if (ultimo.estado === 'en_marcha') irAPaso(PASO_ACTUALIZACION.comprobando);
+      }
+      const fase = d.fase;
+      if (fase && posterior(fase.momento)) {
+        if (fase.fase === 'volviendo') seg.volviendo = true;
+        const paso = PASO_ACTUALIZACION[fase.fase];
+        if (paso !== undefined) irAPaso(paso);
+      }
+      if (d.pendiente) irAPaso(PASO_ACTUALIZACION.recogida);
+
+      if (seg.paso === PASO_ACTUALIZACION.recogida &&
+          Date.now() - seg.inicioPaso > RECOGIDA_LENTA_MS) {
+        avisar(d.vigilanteActivo
+          ? 'El vigilante del servidor aún no ha recogido la petición.'
+          : 'El vigilante del servidor no da señales: la petición se quedará sin recoger.');
+      }
     };
 
-    function refrescar() {
-      return fetch(url, {credentials: 'same-origin', cache: 'no-store'})
-        .then(function (r) {
-          if (!r.ok) throw new Error('HTTP ' + r.status);
-          return r.json();
-        })
-        .then(pintarEstado)
-        .catch(function () {
+    function sondear() {
+      clearTimeout(sondeo);
+      sondeo = setTimeout(function () {
+        fetch(url, {credentials: 'same-origin', cache: 'no-store'})
+          .then(function (r) {
+            if (!r.ok) throw new Error('HTTP ' + r.status);
+            return r.json();
+          })
           // Mientras se sigue una actualización, un fallo es el reinicio.
-          if (!seguida) return;
-          pintar('Reiniciando el servidor…');
-          programar();
-        });
+          .catch(function () { return null; })
+          .then(function (d) {
+            avanzar(d);
+            if (seg.activo) sondear();
+          });
+      }, SONDEO_ACTUALIZACION_MS);
     }
 
-    const mostrarOpciones = function (d) {
-      el.actualizar.hidden = !d.vigilanteActivo || d.enMarcha || d.pendiente;
-      el.manual.hidden = d.vigilanteActivo;
-      pintarEstado(d);
+    const empezar = function (desde, pasoInicial) {
+      const ahora = Date.now();
+      Object.assign(seg, {
+        activo: true,
+        desde: desde,
+        inicio: ahora,
+        paso: -1,
+        inicioPaso: ahora,
+        duraciones: [],
+        resultado: null,
+        detalle: '',
+        sinRespuesta: false,
+        volviendo: false,
+        destino: el.ultima.textContent.trim(),
+      });
+      irAPaso(pasoInicial);
+      el.actualizar.hidden = false;
+      el.actualizar.textContent = 'Ver cómo va';
+      el.manual.hidden = true;
+      clearInterval(ticker);
+      // Repinta cada medio segundo para que avancen los relojes y la barra
+      // dentro del paso, aunque el servidor tarde en decir nada nuevo.
+      ticker = setInterval(pintarProgreso, 500);
+      pintarModoProgreso();
+      sondear();
     };
 
-    el.actualizar.addEventListener('click', function () {
-      const destino = el.ultima.textContent.trim();
-      if (!window.confirm('Se descargará la versión ' + destino + ', se reconstruirá y se ' +
-          'reiniciará el servidor. Durante unos minutos no se podrá usar. ¿Seguir?')) return;
-      el.actualizar.disabled = true;
+    const momentoMs = function (momento) {
+      const t = Date.parse(momento || '');
+      return isFinite(t) ? t : null;
+    };
+
+    // Ya en marcha al cargar la página (pedida desde otra pestaña, o la
+    // página se recargó a mitad): se retoma desde lo que diga el servidor.
+    const retomar = function (d) {
+      if (d.enMarcha) {
+        empezar(momentoMs(d.ultimo && d.ultimo.momento), PASO_ACTUALIZACION.comprobando);
+      } else {
+        empezar(momentoMs(d.solicitud && d.solicitud.momento), PASO_ACTUALIZACION.recogida);
+      }
+      avanzar(d);
+    };
+
+    const lanzar = function () {
+      v.confirmar.disabled = true;
+      avisar('');
       fetch(url, {
         method: 'POST',
         credentials: 'same-origin',
@@ -1247,16 +1504,62 @@
           return r.json().then(function (d) { return {ok: r.ok, d: d}; });
         })
         .then(function (res) {
-          if (!res.ok) {
-            pintar(res.d.error || 'No se pudo pedir la actualización.', 'fallo');
+          if (res.ok) {
+            empezar(momentoMs(res.d.solicitud && res.d.solicitud.momento),
+              PASO_ACTUALIZACION.solicitud);
+            avanzar(res.d);
+            pintarModoProgreso();
             return;
           }
-          seguida = true;
-          pintarEstado(res.d);
+          // Ya pedida o en marcha (otra pestaña): se sigue esa.
+          if (res.d.enMarcha || res.d.pendiente) {
+            retomar(res.d);
+            return;
+          }
+          v.confirmar.disabled = false;
+          avisar(res.d.error || 'No se pudo pedir la actualización.');
         })
-        .catch(function () { pintar('No se pudo contactar con el servidor.', 'fallo'); })
-        .finally(function () { el.actualizar.disabled = false; });
+        .catch(function () {
+          v.confirmar.disabled = false;
+          avisar('No se pudo contactar con el servidor.');
+        });
+    };
+
+    const abrir = function () {
+      // El desplegable se quedaría abierto detrás de la ventana.
+      const panel = el.actualizar.closest('.version-panel');
+      if (panel) panel.hidden = true;
+      const toggle = document.getElementById('version-toggle');
+      if (toggle) toggle.setAttribute('aria-expanded', 'false');
+      if (seg.activo || seg.resultado) pintarModoProgreso();
+      else pintarConfirmar();
+      openModal('actualizacion-overlay');
+    };
+
+    el.actualizar.addEventListener('click', abrir);
+    el.progreso.addEventListener('click', function () {
+      if (el.progreso.getAttribute('role') === 'button') abrir();
     });
+    el.progreso.addEventListener('keydown', function (e) {
+      if ((e.key === 'Enter' || e.key === ' ') && el.progreso.getAttribute('role') === 'button') {
+        e.preventDefault();
+        abrir();
+      }
+    });
+    v.confirmar.addEventListener('click', lanzar);
+    v.cancelar.addEventListener('click', function () { closeModal('actualizacion-overlay'); });
+    v.cerrar.addEventListener('click', function () { closeModal('actualizacion-overlay'); });
+    v.recargar.addEventListener('click', function () { window.location.reload(); });
+
+    const mostrarOpciones = function (d) {
+      if (seg.activo) return;
+      if (d.enMarcha || d.pendiente) {
+        retomar(d);
+        return;
+      }
+      el.actualizar.hidden = !d.vigilanteActivo;
+      el.manual.hidden = d.vigilanteActivo;
+    };
 
     return {
       // Tras saber si hay versión nueva: qué ofrecer y, si hay una
@@ -1269,6 +1572,7 @@
           })
           .then(mostrarOpciones)
           .catch(function () {
+            if (seg.activo) return;
             el.actualizar.hidden = true;
             el.manual.hidden = false;
           });

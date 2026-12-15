@@ -219,5 +219,56 @@
       </div>
     </div>
   {% endif %}
+
+  {% if current_user.is_authenticated and current_user.is_admin %}
+    {# Actualizar desde la web: primero qué se va a instalar y, al confirmar,
+       cómo va paso a paso. Lo maneja crearPanelActualizacion en app.js. #}
+    <div class="modal-overlay" id="actualizacion-overlay">
+      <div class="modal modal-actualizacion" role="dialog" aria-modal="true"
+           aria-labelledby="act-titulo">
+        <div class="modal-header">
+          <h2 id="act-titulo">Actualizar httpWebServer</h2>
+          <button type="button" class="modal-close"
+                  data-action="close-modal" data-modal="actualizacion-overlay">&times;</button>
+        </div>
+        <div class="modal-body">
+          <div class="act-versiones">
+            <div class="act-version">
+              <span>Instalada</span>
+              <strong id="act-instalada">-</strong>
+            </div>
+            <span class="act-flecha" aria-hidden="true">&rarr;</span>
+            <div class="act-version">
+              <span>Nueva</span>
+              <strong id="act-destino">-</strong>
+            </div>
+          </div>
+          <p class="act-resumen" id="act-resumen"></p>
+
+          <div class="act-progreso" id="act-progreso" hidden>
+            <div class="act-barra" id="act-barra" role="progressbar"
+                 aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+              <div class="act-barra-relleno" id="act-relleno"></div>
+            </div>
+            <div class="act-progreso-fila" role="status" aria-live="polite">
+              <span id="act-fase"></span>
+              <span class="act-tiempo" id="act-tiempo"></span>
+            </div>
+            <ol class="act-pasos" id="act-pasos"></ol>
+          </div>
+
+          <div class="flash flash-error act-aviso" id="act-aviso" hidden></div>
+          <p class="act-nota" id="act-nota" hidden></p>
+
+          <div class="act-acciones">
+            <button type="button" class="btn btn-ghost" id="act-cancelar">Cancelar</button>
+            <button type="button" class="btn btn-ghost" id="act-cerrar" hidden>Cerrar</button>
+            <button type="button" class="btn" id="act-confirmar">Actualizar</button>
+            <button type="button" class="btn" id="act-recargar" hidden>Recargar la página</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  {% endif %}
 </body>
 </html>
