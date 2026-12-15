@@ -1,0 +1,121 @@
+{% extends "panel.html" %}
+{% block title %}Cifrado{% endblock %}
+{% block panel_content %}
+  <h1 class="panel-title">Cifrado</h1>
+
+  <section class="card">
+    <div class="card-head">
+      <div class="card-title">
+        <div>
+          <h2>Archivos en disco</h2>
+          <p class="card-desc">
+            Los archivos privados se guardan cifrados con AES-256-GCM. Los públicos,
+            en claro: cualquiera puede descargarlos.
+          </p>
+        </div>
+      </div>
+    </div>
+    <div class="card-body">
+      <table class="props-table">
+        <tr><td>Cifrados</td><td>{{ archivos.cifrados }}</td></tr>
+        <tr>
+          <td>Privados en claro</td>
+          <td>
+            {{ archivos.pendientes }}
+            {% if archivos.pendientes %}<span class="badge badge-diag-aviso">Sin proteger</span>{% endif %}
+          </td>
+        </tr>
+        <tr><td>Públicos en claro</td><td>{{ archivos.publicos }}</td></tr>
+        {% if archivos.sobrantes %}
+          <tr><td>Públicos cifrados</td><td>{{ archivos.sobrantes }}</td></tr>
+        {% endif %}
+      </table>
+      <p class="hint">
+        {% if archivos.pendientes or archivos.sobrantes %}
+          Hay archivos que no están en disco como dice su visibilidad. Sincronizar
+          cifra los privados y descifra los públicos.
+        {% else %}
+          Todo está como debe. Sincronizar repara los archivos que una caída dejara
+          a medias.
+        {% endif %}
+        Se puede repetir sin riesgo.
+      </p>
+      <form method="post" data-confirm="¿Cifrar los archivos privados en claro y descifrar los públicos? Con muchos GB puede tardar.">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <button type="submit" class="btn">Sincronizar cifrado</button>
+      </form>
+    </div>
+  </section>
+
+  <section class="card">
+    <div class="card-head">
+      <div class="card-title">
+        <div>
+          <h2>Clave maestra</h2>
+          <p class="card-desc">
+            Si se pierde, los archivos privados no se pueden recuperar. Guarda una
+            copia fuera del servidor.
+          </p>
+        </div>
+      </div>
+    </div>
+    <div class="card-body">
+      <table class="props-table">
+        <tr>
+          <td>Dónde está</td>
+          <td>
+            {% if clave.origen == 'entorno' %}
+              <code>MASTER_KEY</code>, en el entorno
+            {% else %}
+              <code>{{ clave.ruta }}</code>
+              <span class="badge badge-diag-aviso">Junto a los archivos</span>
+            {% endif %}
+          </td>
+        </tr>
+        <tr><td>Huella</td><td><code>{{ clave.huella }}</code></td></tr>
+      </table>
+
+      {% if clave.origen == 'fichero' %}
+        <p class="hint">
+          Quien se lleve el volumen entero se lleva también la clave. Para separarla,
+          en el servidor:
+        </p>
+        <ol>
+          <li>Muestra la clave: <code>docker compose exec httpwebserver cat {{ clave.ruta }}</code></li>
+          <li>Cópiala en <code>MASTER_KEY</code> dentro de <code>.env</code> y ejecuta <code>./docker-up.sh</code></li>
+          <li>Vuelve aquí: la huella debe seguir siendo <code>{{ clave.huella }}</code></li>
+          <li>Solo entonces, borra el fichero: <code>docker compose exec httpwebserver rm {{ clave.ruta }}</code></li>
+        </ol>
+      {% elif clave.copia == 'igual' %}
+        <p class="flash flash-error">
+          La misma clave sigue en <code>{{ clave.ruta }}</code>, junto a los archivos.
+          Comprueba que la tienes guardada y borra ese fichero:
+          <code>docker compose exec httpwebserver rm {{ clave.ruta }}</code>
+        </p>
+      {% elif clave.copia == 'distinta' %}
+        <p class="flash flash-error">
+          En <code>{{ clave.ruta }}</code> hay otra clave distinta de la que se está
+          usando. No la borres: puede que haya archivos cifrados con ella.
+        </p>
+      {% endif %}
+    </div>
+  </section>
+
+  <section class="card">
+    <div class="card-head">
+      <div class="card-title">
+        <div>
+          <h2>Qué protege y qué no</h2>
+        </div>
+      </div>
+    </div>
+    <div class="card-body">
+      <ul>
+        <li><strong>Protege</strong> los archivos privados si alguien se lleva el disco o una copia de los datos sin la clave maestra.</li>
+        <li><strong>No protege</strong> de quien controle el servidor en marcha: la aplicación necesita la clave para servir los archivos.</li>
+        <li><strong>No cifra</strong> la base de datos: los usuarios, los nombres de los archivos y los permisos se guardan en claro. Las contraseñas, solo como hash.</li>
+        <li>La conexión va aparte: se cifra en <a href="{{ url_for('admin_https') }}">Conexión y HTTPS</a>.</li>
+      </ul>
+    </div>
+  </section>
+{% endblock %}

@@ -178,6 +178,39 @@ def huellaClave(claveMaestra: bytes) -> str:
     return hmac.new(claveMaestra, b"httpWebServer/huella", "sha256").hexdigest()[:12]
 
 
+def estadoClave(dataDir: str, desdeEntorno: str | None, enUso: bytes) -> dict[str, str | None]:
+    """De dónde sale la clave maestra, sin enseñarla.
+
+    Args:
+        dataDir: Directorio de datos.
+        desdeEntorno: MASTER_KEY del entorno, o None si no está fijada.
+        enUso: Clave con la que arrancó la aplicación.
+
+    Returns:
+        ``origen`` ("entorno" o "fichero"), ``ruta`` del fichero, ``huella`` y
+        ``copia``: con la clave en el entorno, si en el directorio de datos
+        queda un fichero con la misma ("igual") o con otra ("distinta"); None
+        si no queda ninguno.
+    """
+    ruta = os.path.join(dataDir, NOMBRE_FICHERO_CLAVE)
+    copia = None
+    if desdeEntorno:
+        try:
+            enFichero = _leerFicheroClave(ruta)
+            if enFichero is not None:
+                copia = "igual" if hmac.compare_digest(enFichero, enUso) else "distinta"
+        except (ClaveMaestraInvalida, OSError, ValueError):
+            # Hay algo que no se entiende: se trata como otra clave para no
+            # aconsejar borrarlo.
+            copia = "distinta"
+    return {
+        "origen": "entorno" if desdeEntorno else "fichero",
+        "ruta": ruta,
+        "huella": huellaClave(enUso),
+        "copia": copia,
+    }
+
+
 # ── Formato ───────────────────────────────────────────────────────────────────
 
 def _nonceBloque(prefijo: bytes, indice: int, ultimo: bool) -> bytes:

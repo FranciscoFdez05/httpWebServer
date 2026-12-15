@@ -310,9 +310,9 @@ def test_admin_sincroniza_los_privados_anteriores(modulo):
 
     admin = modulo.app.test_client()
     entrar(admin, "root", "contrasena-de-instalacion")
-    assert "1 privado(s) todavía en claro".encode() in admin.get("/admin").data
+    assert b"Sin proteger" in admin.get("/admin/cifrado").data
 
-    respuesta = admin.post("/admin", data={"action": "sync_encryption"}, follow_redirects=True)
+    respuesta = admin.post("/admin/cifrado", follow_redirects=True)
     assert "1 cifrado(s)".encode() in respuesta.data
     assert _fila(modulo, 1)["encrypted"] == 1
     assert b"de antes" not in _en_disco(modulo, 1)
@@ -320,7 +320,7 @@ def test_admin_sincroniza_los_privados_anteriores(modulo):
     assert ana.get("/download/1").data == b"de antes"
 
     # Repetirla no vuelve a cifrar nada.
-    respuesta = admin.post("/admin", data={"action": "sync_encryption"}, follow_redirects=True)
+    respuesta = admin.post("/admin/cifrado", follow_redirects=True)
     assert "0 cifrado(s)".encode() in respuesta.data
 
 
@@ -334,14 +334,50 @@ def test_sincronizar_repara_la_columna_tras_una_caida(modulo, ana):
 
     admin = modulo.app.test_client()
     entrar(admin, "root", "contrasena-de-instalacion")
-    respuesta = admin.post("/admin", data={"action": "sync_encryption"}, follow_redirects=True)
+    respuesta = admin.post("/admin/cifrado", follow_redirects=True)
     assert "1 corregido(s)".encode() in respuesta.data
     assert _fila(modulo)["encrypted"] == 1
     assert ana.get("/download/1").data == b"hola"
 
 
 def test_solo_admin_sincroniza(modulo, ana):
-    assert ana.post("/admin", data={"action": "sync_encryption"}).status_code == 403
+    assert ana.post("/admin/cifrado").status_code == 403
+    assert ana.get("/admin/cifrado").status_code == 403
+
+
+# ── Panel ────────────────────────────────────────────────────────────────────
+
+def _panel(modulo):
+    admin = modulo.app.test_client()
+    entrar(admin, "root", "contrasena-de-instalacion")
+    return admin.get("/admin/cifrado").get_data(as_text=True)
+
+
+def test_panel_con_la_clave_en_el_volumen_no_la_ensena(modulo):
+    pagina = _panel(modulo)
+    assert "Junto a los archivos" in pagina
+    assert cifrado.huellaClave(modulo.CLAVE_MAESTRA) in pagina
+    assert modulo.CLAVE_MAESTRA.hex() not in pagina
+
+
+def test_panel_con_la_clave_en_el_entorno(crear_app):
+    clave = "ab" * 32
+    pagina = _panel(crear_app(MASTER_KEY=clave))
+    assert "en el entorno" in pagina and "Junto a los archivos" not in pagina
+    assert clave not in pagina
+
+
+@pytest.mark.parametrize("contenido, esperado", [
+    (None, None), ("", None), ("ab" * 32, "igual"), ("cd" * 32, "distinta"),
+    ("basura", "distinta"),
+])
+def test_estado_clave_detecta_la_copia_en_el_volumen(tmp_path, contenido, esperado):
+    if contenido is not None:
+        (tmp_path / cifrado.NOMBRE_FICHERO_CLAVE).write_text(contenido)
+    clave = "ab" * 32
+    estado = cifrado.estadoClave(str(tmp_path), clave, bytes.fromhex(clave))
+    assert estado["origen"] == "entorno"
+    assert estado["copia"] == esperado
 
 
 def test_barrido_de_arranque_borra_copias_en_claro_huerfanas(modulo):

@@ -221,8 +221,8 @@
   {% endif %}
 
   {% if current_user.is_authenticated and current_user.is_admin %}
-    {# Actualizar desde la web: primero qué se va a instalar y, al confirmar,
-       cómo va paso a paso. Lo maneja crearPanelActualizacion en app.js. #}
+    {# Actualizar desde la web: primero qué versión hay y qué trae y, al
+       confirmar, cómo va paso a paso. Lo maneja crearPanelActualizacion en app.js. #}
     <div class="modal-overlay" id="actualizacion-overlay">
       <div class="modal modal-actualizacion" role="dialog" aria-modal="true"
            aria-labelledby="act-titulo">
@@ -258,11 +258,18 @@
           </div>
 
           <div class="flash flash-error act-aviso" id="act-aviso" hidden></div>
+
+          <div class="act-novedades-caja" id="act-novedades-caja" hidden>
+            <div class="act-novedades-titulo">Cambios</div>
+            <div class="act-novedades" id="act-novedades"></div>
+          </div>
+
           <p class="act-nota" id="act-nota" hidden></p>
 
           <div class="act-acciones">
             <button type="button" class="btn btn-ghost" id="act-cancelar">Cancelar</button>
             <button type="button" class="btn btn-ghost" id="act-cerrar" hidden>Cerrar</button>
+            <button type="button" class="btn btn-ghost" id="act-comprobar" hidden>Comprobar otra vez</button>
             <button type="button" class="btn" id="act-confirmar">Actualizar</button>
             <button type="button" class="btn" id="act-recargar" hidden>Recargar la página</button>
           </div>

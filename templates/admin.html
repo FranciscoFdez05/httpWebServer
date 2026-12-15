@@ -82,28 +82,4 @@
       </table>
     </div>
   </section>
-
-  <section class="card">
-    <div class="card-head">
-      <div class="card-title">
-        <span class="card-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 11h14a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2zM7 11V7a5 5 0 0 1 10 0v4"/></svg></span>
-        <div>
-          <h2>Cifrado en disco</h2>
-          <p class="card-desc">Los archivos privados se guardan cifrados (AES-256-GCM). Los públicos, en claro.</p>
-        </div>
-      </div>
-    </div>
-    <div class="card-body">
-      <p>
-        {{ cifrado_estado.cifrados }} archivo(s) cifrado(s).
-        {% if cifrado_estado.pendientes %}{{ cifrado_estado.pendientes }} privado(s) todavía en claro.{% endif %}
-        {% if cifrado_estado.sobrantes %}{{ cifrado_estado.sobrantes }} público(s) cifrado(s).{% endif %}
-      </p>
-      <form method="post" data-confirm="¿Cifrar los archivos privados en claro y descifrar los públicos? Con muchos GB puede tardar.">
-        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-        <input type="hidden" name="action" value="sync_encryption">
-        <button type="submit" class="btn">Sincronizar cifrado</button>
-      </form>
-    </div>
-  </section>
 {% endblock %}

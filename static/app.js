@@ -1153,8 +1153,8 @@
   // se sondea ese estado mientras dura. A mitad, el servidor se reinicia y las
   // consultas fallan un rato: eso es lo esperado, no un error.
   //
-  // Todo se ve en una ventana (#actualizacion-overlay): primero qué se va a
-  // instalar y, al confirmar, la lista de pasos con su barra. Los pasos no se
+  // Todo se ve en una ventana (#actualizacion-overlay): primero qué versión hay
+  // y qué trae según el CHANGELOG y, al confirmar, la lista de pasos con su barra. Los pasos no se
   // inventan: cada uno lo anuncia docker-update.sh con su fase. Lo único
   // estimado es cuánto avanza la barra DENTRO de un paso, que se acerca a su
   // final sin llegar mientras el servidor no diga que ha pasado al siguiente.
@@ -1189,6 +1189,110 @@
     return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
   }
 
+  // ── Novedades: el Markdown del CHANGELOG, lo justo para leerlo ─────────────
+  // Se montan nodos y no HTML: el texto viene de fuera y así no hay nada que
+  // escapar.
+  const MARCA_MARKDOWN = /`([^`]+)`|\*\*(.+?)\*\*|\*([^*\s][^*]*)\*|\[([^\]]+)\]\([^)]+\)/;
+
+  function anadirMarkdown(nodo, texto) {
+    let resto = texto;
+    let m = MARCA_MARKDOWN.exec(resto);
+    while (m) {
+      nodo.append(resto.slice(0, m.index));
+      if (m[1] !== undefined) {
+        const codigo = document.createElement('code');
+        codigo.textContent = m[1];
+        nodo.append(codigo);
+      } else if (m[4] !== undefined) {
+        anadirMarkdown(nodo, m[4]);
+      } else {
+        const enfasis = document.createElement(m[2] !== undefined ? 'strong' : 'em');
+        anadirMarkdown(enfasis, m[2] !== undefined ? m[2] : m[3]);
+        nodo.append(enfasis);
+      }
+      resto = resto.slice(m.index + m[0].length);
+      m = MARCA_MARKDOWN.exec(resto);
+    }
+    nodo.append(resto);
+  }
+
+  // Las líneas se juntan por bloque antes de buscar marcas: el CHANGELOG parte
+  // los párrafos a 80 columnas y una negrita puede empezar en una y acabar en
+  // la siguiente.
+  function bloquesMarkdown(texto) {
+    const bloques = [];
+    let actual = null;
+    texto.split('\n').forEach(function (linea) {
+      const limpia = linea.trim();
+      const titulo = /^#{3,6}\s+(.*)$/.exec(limpia);
+      const vineta = /^(\s*)[-*]\s+(.*)$/.exec(linea);
+      if (!limpia) {
+        actual = null;
+      } else if (titulo) {
+        bloques.push({tipo: 'h3', texto: titulo[1]});
+        actual = null;
+      } else if (vineta) {
+        actual = {tipo: 'li', texto: vineta[2], anidado: vineta[1].length >= 2};
+        bloques.push(actual);
+      } else if (actual) {
+        actual.texto += ' ' + limpia;
+      } else {
+        actual = {tipo: 'p', texto: limpia};
+        bloques.push(actual);
+      }
+    });
+    return bloques;
+  }
+
+  function pintarMarkdown(texto) {
+    const raiz = document.createElement('div');
+    raiz.className = 'act-novedad-texto';
+    let lista = null;
+    bloquesMarkdown(texto).forEach(function (bloque) {
+      const nodo = document.createElement(bloque.tipo);
+      anadirMarkdown(nodo, bloque.texto);
+      if (bloque.tipo !== 'li') {
+        lista = null;
+        raiz.append(nodo);
+        return;
+      }
+      if (!lista) {
+        lista = document.createElement('ul');
+        raiz.append(lista);
+      }
+      if (bloque.anidado) nodo.className = 'anidado';
+      lista.append(nodo);
+    });
+    return raiz;
+  }
+
+  function crearNovedad(novedad, abierta) {
+    const bloque = document.createElement('details');
+    bloque.className = 'act-novedad';
+    bloque.open = abierta;
+    const titulo = document.createElement('summary');
+    const version = document.createElement('strong');
+    version.textContent = novedad.version;
+    titulo.append(version);
+    if (novedad.fecha) {
+      const fecha = document.createElement('span');
+      fecha.className = 'act-novedad-fecha';
+      // Con hora local: solo la fecha se leería como medianoche UTC, y al oeste
+      // de Greenwich saldría el día anterior.
+      const dia = new Date(novedad.fecha + 'T12:00:00');
+      fecha.textContent = isNaN(dia) ? novedad.fecha : dia.toLocaleDateString();
+      titulo.append(fecha);
+    }
+    bloque.append(titulo, pintarMarkdown(novedad.texto || ''));
+    return bloque;
+  }
+
+  // Lo mínimo que se ve «Comprobando…»: si GitHub contesta al instante, un
+  // parpadeo no dice que se haya preguntado de verdad.
+  const COMPROBANDO_MINIMO_MS = 600;
+
+  // `el.consultarVersion(forzar)` pregunta por la versión publicada y por el
+  // estado del vigilante; cuando acaba ya ha llamado a consultar() de aquí.
   function crearPanelActualizacion(url, el) {
     const versionInicial = el.instalada.textContent.trim();
     const v = {
@@ -1203,6 +1307,9 @@
       pasos: document.getElementById('act-pasos'),
       aviso: document.getElementById('act-aviso'),
       nota: document.getElementById('act-nota'),
+      novedadesCaja: document.getElementById('act-novedades-caja'),
+      novedades: document.getElementById('act-novedades'),
+      comprobar: document.getElementById('act-comprobar'),
       cancelar: document.getElementById('act-cancelar'),
       cerrar: document.getElementById('act-cerrar'),
       confirmar: document.getElementById('act-confirmar'),
@@ -1225,9 +1332,13 @@
     };
     let ticker = null;
     let sondeo = null;
+    // Lo último que contestaron /api/version y /api/actualizacion; null si la
+    // consulta falló.
+    let publicada = null;
+    let canal = null;
 
     const mostrarBotones = function (visibles) {
-      ['cancelar', 'cerrar', 'confirmar', 'recargar'].forEach(function (nombre) {
+      ['cancelar', 'cerrar', 'comprobar', 'confirmar', 'recargar'].forEach(function (nombre) {
         v[nombre].hidden = visibles.indexOf(nombre) === -1;
       });
     };
@@ -1242,19 +1353,84 @@
       v.nota.hidden = !texto;
     };
 
-    // ── Ventana: confirmar ─────────────────────────────────────────────────
-    const pintarConfirmar = function () {
-      const destino = el.ultima.textContent.trim();
+    const pintarNovedades = function (desplegar) {
+      const lista = (publicada && publicada.novedades) || [];
+      v.novedadesCaja.hidden = lista.length === 0;
+      // La más nueva abierta; las intermedias, a un clic.
+      v.novedades.replaceChildren.apply(v.novedades, lista.map(function (novedad, i) {
+        return crearNovedad(novedad, desplegar && i === 0);
+      }));
+    };
+
+    // ── Ventana: comprobar ─────────────────────────────────────────────────
+    const pintarComprobando = function () {
       v.instalada.textContent = versionInicial;
+      v.destino.textContent = '…';
+      v.resumen.textContent = 'Consultando la versión publicada en GitHub…';
+      v.progreso.hidden = false;
+      v.barra.classList.remove('ok', 'fallo');
+      v.barra.classList.add('indeterminada');
+      v.barra.removeAttribute('aria-valuenow');
+      v.relleno.style.width = '';
+      v.fase.textContent = 'Comprobando…';
+      v.tiempo.textContent = '';
+      v.pasos.replaceChildren();
+      v.novedadesCaja.hidden = true;
+      avisar('');
+      anotar('');
+      mostrarBotones(['cerrar']);
+    };
+
+    // ── Ventana: qué hay y qué trae ────────────────────────────────────────
+    const pintarSinNueva = function (destino, resumen) {
       v.destino.textContent = destino;
+      v.resumen.textContent = resumen;
+      avisar('');
+      anotar('');
+      mostrarBotones(['cerrar', 'comprobar']);
+    };
+
+    const pintarSinVigilante = function () {
+      v.resumen.textContent = 'Hay una versión nueva, pero ahora no se puede instalar desde aquí.';
+      avisar(canal
+        ? 'El vigilante de actualizaciones del servidor no da señales. En el servidor, por ' +
+          'SSH: ./docker-update.sh. Eso lo deja instalado para las siguientes.'
+        : 'No se pudo consultar el estado del vigilante de actualizaciones.');
+      anotar('');
+      mostrarBotones(['cerrar', 'comprobar']);
+    };
+
+    const pintarConfirmar = function () {
+      const destino = publicada.ultima;
+      const ultimo = canal.ultimo;
       v.resumen.textContent = 'Se descargará la versión ' + destino + ', se reconstruirá y se ' +
         'reiniciará el servidor. Durante unos minutos no se podrá usar.';
-      v.progreso.hidden = true;
-      avisar('');
+      avisar(ultimo && ultimo.estado === 'fallo'
+        ? 'La última actualización pedida desde la web falló (código ' + ultimo.codigo + '). ' +
+          (ultimo.detalle || '')
+        : '');
       anotar('Antes se hace una copia de la base de datos. Si la versión nueva no arranca, ' +
         'el servidor vuelve solo a la anterior.');
       v.confirmar.disabled = false;
-      mostrarBotones(['cancelar', 'confirmar']);
+      v.confirmar.textContent = 'Actualizar a la ' + destino;
+      mostrarBotones(['cancelar', 'comprobar', 'confirmar']);
+    };
+
+    const pintarInfo = function () {
+      v.instalada.textContent = versionInicial;
+      v.progreso.hidden = true;
+      pintarNovedades(true);
+      if (!publicada || !publicada.ultima) {
+        pintarSinNueva('?', 'No se pudo consultar la versión publicada en GitHub.');
+        return;
+      }
+      if (publicada.al_dia) {
+        pintarSinNueva(publicada.ultima, 'Tienes la última versión publicada.');
+        return;
+      }
+      v.destino.textContent = publicada.ultima;
+      if (canal && canal.vigilanteActivo) pintarConfirmar();
+      else pintarSinVigilante();
     };
 
     // ── Seguimiento ────────────────────────────────────────────────────────
@@ -1322,6 +1498,7 @@
 
     const pintarProgreso = function () {
       const pct = porcentaje();
+      v.barra.classList.remove('indeterminada');
       v.barra.classList.toggle('ok', seg.resultado === 'ok');
       v.barra.classList.toggle('fallo', seg.resultado === 'fallo' || seg.volviendo);
       v.barra.setAttribute('aria-valuenow', String(pct));
@@ -1349,7 +1526,9 @@
           'Detalle en logs/actualizacion.log del servidor.';
         avisar(seg.detalle);
         anotar('');
-        mostrarBotones(['cerrar']);
+        v.confirmar.disabled = false;
+        v.confirmar.textContent = 'Reintentar';
+        mostrarBotones(['cerrar', 'comprobar', 'confirmar']);
       } else {
         v.resumen.textContent = 'Instalando en el servidor…';
         anotar('Puedes cerrar esta ventana: la actualización sigue en el servidor, y ' +
@@ -1472,6 +1651,8 @@
       // Repinta cada medio segundo para que avancen los relojes y la barra
       // dentro del paso, aunque el servidor tarde en decir nada nuevo.
       ticker = setInterval(pintarProgreso, 500);
+      // Mientras se instala mandan los pasos: los cambios quedan plegados.
+      pintarNovedades(false);
       pintarModoProgreso();
       sondear();
     };
@@ -1525,15 +1706,40 @@
         });
     };
 
-    const abrir = function () {
+    const mostrarVentana = function () {
       // El desplegable se quedaría abierto detrás de la ventana.
       const panel = el.actualizar.closest('.version-panel');
       if (panel) panel.hidden = true;
       const toggle = document.getElementById('version-toggle');
       if (toggle) toggle.setAttribute('aria-expanded', 'false');
-      if (seg.activo || seg.resultado) pintarModoProgreso();
-      else pintarConfirmar();
       openModal('actualizacion-overlay');
+    };
+
+    const abrir = function () {
+      if (seg.activo || seg.resultado) pintarModoProgreso();
+      else pintarInfo();
+      mostrarVentana();
+    };
+
+    const comprobar = function () {
+      // Con una en marcha (o recién instalada) no hay nada que comprobar.
+      if (seg.activo || seg.resultado === 'ok') {
+        abrir();
+        return;
+      }
+      // El fallo anterior ya se ha visto: se vuelve a empezar.
+      seg.resultado = null;
+      el.progreso.hidden = true;
+      pintarComprobando();
+      mostrarVentana();
+      const espera = new Promise(function (resolver) {
+        setTimeout(resolver, COMPROBANDO_MINIMO_MS);
+      });
+      Promise.all([el.consultarVersion(true), espera]).then(function () {
+        // La consulta puede descubrir una actualización pedida desde otra
+        // pestaña: entonces la ventana ya enseña sus pasos.
+        if (!seg.activo && !seg.resultado) pintarInfo();
+      });
     };
 
     el.actualizar.addEventListener('click', abrir);
@@ -1547,6 +1753,7 @@
       }
     });
     v.confirmar.addEventListener('click', lanzar);
+    v.comprobar.addEventListener('click', comprobar);
     v.cancelar.addEventListener('click', function () { closeModal('actualizacion-overlay'); });
     v.cerrar.addEventListener('click', function () { closeModal('actualizacion-overlay'); });
     v.recargar.addEventListener('click', function () { window.location.reload(); });
@@ -1562,16 +1769,23 @@
     };
 
     return {
-      // Tras saber si hay versión nueva: qué ofrecer y, si hay una
+      comprobar: comprobar,
+      // Tras saber si hay versión nueva (`version` es la respuesta de
+      // /api/version, o null si falló): qué ofrecer y, si hay una
       // actualización en curso, seguirla.
-      consultar: function () {
+      consultar: function (version) {
+        publicada = version;
         return fetch(url, {credentials: 'same-origin', cache: 'no-store'})
           .then(function (r) {
             if (!r.ok) throw new Error('HTTP ' + r.status);
             return r.json();
           })
-          .then(mostrarOpciones)
+          .then(function (d) {
+            canal = d;
+            mostrarOpciones(d);
+          })
           .catch(function () {
+            canal = null;
             if (seg.activo) return;
             el.actualizar.hidden = true;
             el.manual.hidden = false;
@@ -1682,27 +1896,46 @@
         actualizar: document.getElementById('version-actualizar'),
         manual: document.getElementById('version-manual'),
         progreso: document.getElementById('version-progreso'),
+        consultarVersion: function (forzar) { return consultar(forzar); },
       });
 
-      const consultar = function (forzar) {
+      const consultarPublicada = function (forzar) {
         ultima.textContent = '…';
         estado.hidden = true;
         aviso.hidden = true;
-        fetch(vToggle.dataset.url + (forzar ? '?forzar=1' : ''), {credentials: 'same-origin'})
-          .then(function (r) { return r.json(); })
+        return fetch(vToggle.dataset.url + (forzar ? '?forzar=1' : ''), {credentials: 'same-origin'})
+          .then(function (r) {
+            if (!r.ok) throw new Error('HTTP ' + r.status);
+            return r.json();
+          })
           .then(function (d) {
-            if (!d.ultima) { ultima.textContent = 'no disponible'; return; }
+            vToggle.classList.toggle('hay-nueva', d.al_dia === false);
+            vToggle.title = d.al_dia === false ? 'Hay una versión nueva: la ' + d.ultima : '';
+            if (!d.ultima) { ultima.textContent = 'no disponible'; return d; }
             ultima.textContent = d.ultima;
             estado.hidden = false;
             estado.className = 'version-estado ' + (d.al_dia ? 'version-estado-ok' : 'version-estado-nueva');
             estado.textContent = d.al_dia ? 'Al día' : 'Nueva';
             aviso.hidden = d.al_dia;
+            return d;
           })
-          .catch(function () { ultima.textContent = 'no disponible'; })
+          .catch(function () {
+            ultima.textContent = 'no disponible';
+            return null;
+          });
+      };
+
+      const consultar = function (forzar) {
+        return consultarPublicada(forzar)
           // Siempre, haya versión nueva o no: si hay una actualización en
           // curso (pedida desde otra pestaña, por ejemplo) se sigue igual.
-          .finally(function () { actualizacion.consultar(); });
+          .then(actualizacion.consultar);
       };
+
+      // Al cargar solo se mira si hay versión nueva, para el punto de la barra.
+      // Seguir una actualización recarga la página al acabar, y eso no puede
+      // pasarle a quien no ha abierto el desplegable.
+      consultarPublicada(false);
 
       const cerrar = function () {
         panel.hidden = true;
@@ -1714,7 +1947,7 @@
         vToggle.setAttribute('aria-expanded', abrir ? 'true' : 'false');
         if (abrir) consultar(false);
       });
-      comprobar.addEventListener('click', function () { consultar(true); });
+      comprobar.addEventListener('click', actualizacion.comprobar);
       document.addEventListener('click', function (e) {
         if (!panel.hidden && !e.target.closest('.version-menu')) cerrar();
       });

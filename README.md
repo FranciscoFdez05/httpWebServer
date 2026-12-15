@@ -155,7 +155,7 @@ cuenta de administrador. A partir de ahí ya puedes iniciar sesión.
 | Ver los metadatos de un archivo (ExifTool) | Botón **Metadatos** o sección *Metadatos* de **Propiedades** |
 | Limpiar los metadatos de una imagen o PDF | Botón **Quitar metadatos** |
 | Crear usuarios o resetear contraseñas | Engranaje → **Usuarios** (solo admin) |
-| Cifrar los archivos privados subidos antes del cifrado | Engranaje → **Usuarios** → **Sincronizar cifrado** (solo admin) |
+| Cifrar los archivos privados subidos antes del cifrado | Engranaje → **Cifrado** → **Sincronizar cifrado** (solo admin) |
 | Ver qué peticiones hace cada dirección IP | Engranaje → **Registro** (solo admin) |
 | Bloquear o desbloquear una IP o una red | Engranaje → **Bloqueos** (solo admin) |
 | Certificado HTTPS, puertos y diagnóstico | Engranaje → **Conexión y HTTPS** (solo admin) |
@@ -270,11 +270,12 @@ docker compose exec httpwebserver rm /data/master_key
 
 **Si pierdes la clave maestra, los archivos privados no se pueden recuperar.**
 No se puede rotar ni cambiar: guarda una copia en un sitio seguro y distinto
-de las copias de seguridad de los datos. Si el servidor arranca con una clave
+de las copias de seguridad de los datos. *Engranaje → Cifrado* enseña de dónde
+sale la clave, su huella y si queda una copia junto a los archivos. Si el servidor arranca con una clave
 distinta, esos archivos dan error al descargarse, pero no se modifican.
 
 **Archivos subidos antes del cifrado.** Siguen en claro hasta que un
-administrador pulse **Sincronizar cifrado** en *Engranaje → Usuarios*. Esa
+administrador pulse **Sincronizar cifrado** en *Engranaje → Cifrado*. Esa
 acción deja cada archivo en disco como dice su visibilidad y repara el estado
 si una caída dejó alguno a medias. Se puede repetir sin riesgo.
 
@@ -343,10 +344,11 @@ Para reconstruir sin traer cambios: `./docker-update.sh --sin-pull`.
 #### Desde la web
 
 Un administrador puede actualizar desde el desplegable de versión de la barra
-superior: *Comprobar versiones* consulta el `app.py` publicado en la rama
-`main` de GitHub y, si hay una versión más nueva, aparece **Actualizar ahora**.
-Al pulsarlo se abre una ventana con la versión instalada y la nueva; al
-confirmar, muestra la lista de pasos (petición, recogida por el vigilante,
+superior, que lleva un punto cuando hay una más nueva. *Comprobar versiones*
+abre una ventana y consulta el `app.py` publicado en la rama `main` de GitHub.
+Si hay una versión más nueva, enseña la instalada, la nueva y los cambios de
+cada versión intermedia (salen del `CHANGELOG.md` de la misma rama), con el
+botón **Actualizar**. Al confirmar, muestra la lista de pasos (petición, recogida por el vigilante,
 copia de la base de datos, descarga, construcción, reinicio y comprobación)
 con una barra de progreso y el tiempo de cada uno, y recarga la página al
 terminar. Se puede cerrar a mitad: la actualización sigue en el servidor y
@@ -372,7 +374,8 @@ comprobación de arranque y vuelta atrás.
 - **Sin vigilante** (no instalado, o sin señales en 5 minutos), el panel lo
   dice y recuerda el comando por SSH en vez de ofrecer el botón.
 - Solo se ofrece cuando la versión publicada es **mayor** que la instalada:
-  sube `__version__` en `app.py` en cada publicación.
+  sube `__version__` en `app.py` en cada publicación y dale su sección
+  `## [X.Y.Z] - AAAA-MM-DD` en `CHANGELOG.md`, que es lo que se enseña.
 
 | Variable | Por defecto | Qué hace |
 |---|---|---|

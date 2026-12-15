@@ -202,6 +202,18 @@ a { transition: color 0.15s ease; }
 }
 button.version-chip { cursor: pointer; }
 button.version-chip:hover { color: var(--text); border-color: var(--accent); }
+/* Hay versión nueva: se ve sin abrir el desplegable. */
+.version-chip.hay-nueva { position: relative; color: var(--accent); border-color: var(--accent); }
+.version-chip.hay-nueva::after {
+  content: "";
+  position: absolute;
+  top: -4px;
+  right: -4px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--accent);
+}
 
 .version-panel {
   position: absolute;
@@ -292,6 +304,12 @@ button.version-chip:hover { color: var(--text); border-color: var(--accent); }
   background: var(--accent);
   transition: width 0.5s ease, background 0.2s;
 }
+/* Preguntando a GitHub: no hay porcentaje que enseñar. */
+.act-barra.indeterminada .act-barra-relleno {
+  width: 35%;
+  transition: none;
+  animation: act-recorre 1.2s ease-in-out infinite;
+}
 .act-barra.ok .act-barra-relleno { background: var(--green); }
 .act-barra.fallo .act-barra-relleno { background: var(--red); }
 .act-progreso-fila {
@@ -338,6 +356,28 @@ button.version-chip:hover { color: var(--text); border-color: var(--accent); }
 .act-pasos li.fallo::before { border-color: var(--red); background: var(--red); }
 .act-paso-tiempo { margin-left: auto; font-weight: 400; color: var(--text-muted); font-variant-numeric: tabular-nums; }
 @keyframes act-gira { to { transform: rotate(360deg); } }
+@keyframes act-recorre { from { transform: translateX(-100%); } to { transform: translateX(290%); } }
+
+.act-novedades-caja { margin-bottom: 0.9rem; }
+.act-novedades-caja[hidden] { display: none; }
+.act-novedades-titulo { margin-bottom: 0.4rem; font-size: 0.75rem; font-weight: 700; color: var(--text-muted); text-transform: uppercase; }
+.act-novedades {
+  max-height: min(320px, 40vh);
+  overflow-y: auto;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg-panel-alt);
+}
+.act-novedad + .act-novedad { border-top: 1px solid var(--border); }
+.act-novedad summary { padding: 0.55rem 0.8rem; cursor: pointer; color: var(--text); font-size: 0.9rem; }
+.act-novedad-fecha { margin-left: 0.6rem; font-size: 0.78rem; color: var(--text-muted); }
+.act-novedad-texto { padding: 0 0.9rem 0.6rem; font-size: 0.83rem; line-height: 1.5; color: var(--text); overflow-wrap: anywhere; }
+.act-novedad-texto p, .act-novedad-texto ul { margin: 0 0 0.5rem; }
+.act-novedad-texto ul { padding-left: 1.1rem; }
+.act-novedad-texto li { margin-bottom: 0.25rem; }
+.act-novedad-texto li.anidado { margin-left: 1rem; }
+.act-novedad-texto h3 { margin: 0.6rem 0 0.25rem; font-size: 0.78rem; color: var(--text-muted); text-transform: uppercase; }
+.act-novedad-texto code { padding: 0 0.25rem; border-radius: 4px; background: var(--bg); font-size: 0.92em; }
 
 .act-aviso { margin-bottom: 0.9rem; overflow-wrap: anywhere; }
 .act-aviso[hidden], .act-nota[hidden] { display: none; }
@@ -348,6 +388,7 @@ button.version-chip:hover { color: var(--text); border-color: var(--accent); }
 
 @media (prefers-reduced-motion: reduce) {
   .act-barra-relleno { transition: none; }
+  .act-barra.indeterminada .act-barra-relleno { width: 100%; animation: none; opacity: 0.5; }
   .act-pasos li.actual::before { border-top-color: var(--accent); animation: none; }
 }
 
@@ -1949,7 +1990,7 @@ input[type="number"]:disabled::-webkit-inner-spin-button {
 }
 
 .file-filters input[type="search"],
-.file-filters select {
+:is(.file-filters, .form-box, .lote-barra) select {
   padding: 0.45rem 0.7rem;
   border: 1px solid var(--border);
   border-radius: 7px;
@@ -1964,7 +2005,7 @@ input[type="number"]:disabled::-webkit-inner-spin-button {
 .file-filters .filter-search { flex: 1 1 16rem; min-width: 12rem; }
 
 .file-filters input[type="search"]:focus,
-.file-filters select:focus {
+:is(.file-filters, .form-box, .lote-barra) select:focus {
   outline: none;
   border-color: var(--accent);
   box-shadow: 0 0 0 3px rgba(234, 179, 8, 0.15);
@@ -1973,7 +2014,7 @@ input[type="number"]:disabled::-webkit-inner-spin-button {
 /* Desplegables de filtro. Se quita la flecha nativa y se dibuja un chevrón
    propio, con el mismo color fijo que el de los campos numéricos (una url()
    no puede leer variables CSS: es el valor de --text-muted). */
-.file-filters select {
+:is(.file-filters, .form-box, .lote-barra) select {
   -webkit-appearance: none;
   appearance: none;
   padding-right: 2rem;
@@ -1984,11 +2025,11 @@ input[type="number"]:disabled::-webkit-inner-spin-button {
   cursor: pointer;
 }
 
-.file-filters select:hover { border-color: #34445c; }
+:is(.file-filters, .form-box, .lote-barra) select:hover { border-color: #34445c; }
 
 /* Sin soporte de base-select (Firefox, Safari) la lista sigue siendo la del
    sistema; solo se le fijan los colores para que no salga en claro. */
-.file-filters select option {
+:is(.file-filters, .form-box, .lote-barra) select option {
   background: var(--bg-panel);
   color: var(--text);
 }
@@ -1999,8 +2040,8 @@ input[type="number"]:disabled::-webkit-inner-spin-button {
    oculta el icono del picker y la marca de opción elegida, que se indica con
    el color de acento. */
 @supports (appearance: base-select) {
-  .file-filters select,
-  .file-filters select::picker(select) {
+  :is(.file-filters, .form-box, .lote-barra) select,
+  :is(.file-filters, .form-box, .lote-barra) select::picker(select) {
     appearance: base-select;
   }
 
@@ -2010,9 +2051,9 @@ input[type="number"]:disabled::-webkit-inner-spin-button {
      usuario más largo que eso hace crecer el suyo. */
   .file-filters select { min-width: 10rem; }
 
-  .file-filters select::picker-icon { display: none; }
+  :is(.file-filters, .form-box, .lote-barra) select::picker-icon { display: none; }
 
-  .file-filters select::picker(select) {
+  :is(.file-filters, .form-box, .lote-barra) select::picker(select) {
     margin-top: 0.3rem;
     padding: 0.3rem;
     border: 1px solid var(--border);
@@ -2021,7 +2062,7 @@ input[type="number"]:disabled::-webkit-inner-spin-button {
     box-shadow: var(--shadow);
   }
 
-  .file-filters select option {
+  :is(.file-filters, .form-box, .lote-barra) select option {
     padding: 0.4rem 0.65rem;
     border-radius: 5px;
     background: transparent;
@@ -2029,19 +2070,30 @@ input[type="number"]:disabled::-webkit-inner-spin-button {
     cursor: pointer;
   }
 
-  .file-filters select option::checkmark { display: none; }
+  :is(.file-filters, .form-box, .lote-barra) select option::checkmark { display: none; }
 
-  .file-filters select option:hover,
-  .file-filters select option:focus-visible {
+  :is(.file-filters, .form-box, .lote-barra) select option:hover,
+  :is(.file-filters, .form-box, .lote-barra) select option:focus-visible {
     outline: none;
     background: rgba(255, 255, 255, 0.06);
   }
 
-  .file-filters select option:checked {
+  :is(.file-filters, .form-box, .lote-barra) select option:checked {
     color: var(--accent);
     font-weight: 600;
   }
 }
+
+/* Dentro de un formulario el desplegable mide y contrasta como los campos de
+   texto que tiene al lado, no como los filtros de la portada. */
+.form-box select {
+  width: 100%;
+  padding: 0.6rem 2rem 0.6rem 0.7rem;
+  background-color: var(--bg);
+  font-family: inherit;
+  font-size: 0.95rem;
+}
+.lote-barra select { background-color: var(--bg); }
 
 .filter-count { color: var(--text-muted); font-size: 0.85rem; white-space: nowrap; }
 
@@ -2113,6 +2165,39 @@ input[type="number"]:disabled::-webkit-inner-spin-button {
 
 /* Enlace QR de descarga (share.html y enlace.html) */
 .page-centered .form-box h2 { font-size: 1.05rem; margin: 0 0 0.5rem; }
+/* share.html en columnas: con un enlace recién creado, el QR a la izquierda y
+   los otros dos bloques a la derecha; sin él, esos dos van lado a lado. */
+.enlace-rejilla {
+  display: grid;
+  gap: 1rem;
+  width: 100%;
+  max-width: 480px;
+  margin: 1rem 0;
+}
+/* Menos aire que en el resto de páginas: con el QR a la vista, los márgenes
+   generales bastaban para que apareciera scroll en un portátil. */
+.container:has(.enlace-rejilla) { padding-top: 1rem; padding-bottom: 1rem; }
+.page-centered:has(> .enlace-rejilla) > h1 { margin-bottom: 0.35rem; }
+.page-centered:has(> .enlace-rejilla) > .hint { margin: 0; }
+.enlace-rejilla > .form-box { max-width: none; min-width: 0; margin: 0; }
+.enlace-rejilla .hint { margin: 0; text-align: left; }
+.enlace-rejilla .qr-bloque { margin: 0; }
+.enlace-rejilla .enlace-copiar { margin-top: 1rem; }
+.enlace-rejilla .file-table th,
+.enlace-rejilla .file-table td { padding: 0.6rem 0.5rem; font-size: 0.85rem; }
+.enlace-rejilla .file-table th { font-size: 0.72rem; }
+
+@media (min-width: 1100px) {
+  .enlace-rejilla {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    max-width: none;
+  }
+  /* La segunda fila absorbe el alto sobrante del QR: así "Crear" conserva el
+     suyo y las dos columnas acaban a la misma altura. */
+  .enlace-rejilla:has(> .enlace-nuevo) { grid-template-rows: auto 1fr; }
+  .enlace-rejilla > .enlace-nuevo { grid-row: 1 / span 2; }
+}
+
 .enlace-copiar { display: flex; gap: 0.5rem; align-items: center; }
 .enlace-copiar input { flex: 1 1 auto; min-width: 0; font-family: ui-monospace, monospace; font-size: 0.85rem; }
 .enlace-nombre { font-weight: 600; overflow-wrap: anywhere; margin: 0 0 0.25rem; }
@@ -2120,12 +2205,34 @@ input[type="number"]:disabled::-webkit-inner-spin-button {
 
 /* ── Gestión de archivos: selección, acciones en lote y editor ─────────────── */
 .sel-fichero, .sel-todos {
-  width: 1rem;
-  height: 1rem;
-  margin: 0 0.6rem 0 0;
-  vertical-align: middle;
-  accent-color: var(--brand-from);
+  -webkit-appearance: none;
+  appearance: none;
+  width: 1.1rem;
+  height: 1.1rem;
+  margin: 0 0.75rem 0 0;
+  /* Respecto a la línea base y no "middle", que la deja más baja que el texto. */
+  vertical-align: -0.22rem;
+  border: 1.5px solid #4a5b75;
+  border-radius: 5px;
+  background: var(--bg) center / 0.75rem no-repeat;
   cursor: pointer;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+.sel-fichero:hover, .sel-todos:hover { border-color: var(--brand-from); }
+.sel-fichero:focus-visible, .sel-todos:focus-visible {
+  outline: 2px solid var(--brand-from);
+  outline-offset: 2px;
+}
+.sel-fichero:checked, .sel-todos:checked, .sel-todos:indeterminate {
+  border-color: var(--brand-from);
+  background-color: var(--brand-from);
+}
+.sel-fichero:checked, .sel-todos:checked {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='white' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2.5 6.5 5 9l4.5-5.5'/%3E%3C/svg%3E");
+}
+/* Solo parte de los visibles está marcada (lo decide app.js). */
+.sel-todos:indeterminate {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='white' stroke-width='2' stroke-linecap='round'%3E%3Cpath d='M3 6h6'/%3E%3C/svg%3E");
 }
 .files-view[data-vista="bloques"] .sel-fichero { margin: 0; flex-shrink: 0; }
 
@@ -2140,13 +2247,6 @@ input[type="number"]:disabled::-webkit-inner-spin-button {
   border: 1px solid var(--brand-from);
   border-radius: 10px;
   font-size: 0.9rem;
-}
-.lote-barra select {
-  padding: 0.35rem 0.5rem;
-  border: 1px solid var(--border);
-  border-radius: 7px;
-  background: var(--bg);
-  color: var(--text);
 }
 
 .form-box-editor { max-width: min(960px, 100%); }

@@ -5,6 +5,7 @@
     <h1>Enlace QR de descarga</h1>
     <p class="hint">{{ file.original_name }} · {{ human_size(file.size_bytes) }}</p>
 
+    <div class="enlace-rejilla">
     {% if nuevo %}
       {# El token en claro solo existe en esta respuesta: al recargar o volver
          a la página ya no se puede enseñar este QR. #}
@@ -101,6 +102,7 @@
         <p class="hint">Este archivo no tiene ningún enlace vigente.</p>
       {% endif %}
     </section>
+    </div>
 
     <a class="btn btn-small" href="{{ url_for('index') }}">Volver a los archivos</a>
   </div>

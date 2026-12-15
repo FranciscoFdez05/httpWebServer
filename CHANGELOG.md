@@ -6,6 +6,32 @@ y el versionado es [semántico](https://semver.org/lang/es/).
 `docker-update.sh` imprime la sección de la versión nueva al actualizar, así
 que el primer bloque `## [...]` de este fichero es lo que verá quien despliegue.
 
+## [2.2.1] - 2026-12-15
+
+### Arreglado
+- **Reintentar una actualización fallida**: tras un fallo, la ventana se quedaba
+  en el resultado y había que recargar la página para volver a pedirla. Ahora
+  lleva *Reintentar* y *Comprobar otra vez*.
+- Los desplegables de los formularios y de la barra de acciones en lote, y las
+  casillas de la lista, salían con el aspecto del navegador en lugar del de la
+  web.
+
+### Añadido
+- **Los cambios, antes de actualizar**: *Comprobar versiones* abre la ventana de
+  actualización y, si hay versión nueva, enseña lo que trae cada una según el
+  `CHANGELOG.md` publicado, con el botón para instalarla.
+- La versión de la barra superior lleva un punto cuando hay una más nueva.
+- **Panel de cifrado** (*Engranaje → Cifrado*, solo admin): cuántos archivos hay
+  cifrados y en claro, dónde está la clave maestra y su huella, y cómo sacarla
+  del volumen de datos.
+
+### Cambiado
+- *Sincronizar cifrado* pasa de *Engranaje → Usuarios* a *Engranaje → Cifrado*.
+- La página del enlace QR se reparte en dos columnas en pantallas anchas.
+
+### Al actualizar desde la 2.1
+- No cambia la base de datos ni hay variables nuevas.
+
 ## [2.1.0] - 2026-12-14
 
 ### Añadido

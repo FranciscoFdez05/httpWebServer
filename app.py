@@ -44,6 +44,7 @@ import enlaces
 import estado
 import gestion
 import metadatos
+import novedades
 import qr
 import tls
 
@@ -51,7 +52,7 @@ import tls
 # para etiquetar la imagen que construye (porfolio de imágenes etiquetadas =
 # poder volver atrás en segundos) y /api/health la devuelve para saber qué
 # versión está realmente en marcha, no cuál crees que desplegaste.
-__version__ = "2.1.0"
+__version__ = "2.2.1"
 
 # Explicit allowlist of MIME types that are safe to render inline (never
 # includes text/html, xml, or svg, which could execute script if previewed
@@ -1060,12 +1061,13 @@ def sincronizar_cifrado(db) -> dict[str, int]:
 
 
 def estado_cifrado(db) -> dict[str, int]:
-    """Cuántos archivos hay cifrados y cuántos privados quedan en claro."""
+    """Cuántos archivos hay cifrados y cuántos quedan en claro."""
     fila = db.execute(
         """
         SELECT
             COALESCE(SUM(encrypted = 1), 0) AS cifrados,
             COALESCE(SUM(visibility = 'private' AND encrypted = 0), 0) AS pendientes,
+            COALESCE(SUM(visibility != 'private' AND encrypted = 0), 0) AS publicos,
             COALESCE(SUM(visibility != 'private' AND encrypted = 1), 0) AS sobrantes
         FROM files
         """
@@ -2333,21 +2335,37 @@ def admin():
                     )
                 else:
                     flash("No se puede eliminar a un administrador.", "error")
-        elif action == "sync_encryption":
-            r = sincronizar_cifrado(db)
-            partes = [f"{r['cifrados']} cifrado(s)", f"{r['descifrados']} descifrado(s)"]
-            if r["corregidos"]:
-                partes.append(f"{r['corregidos']} corregido(s)")
-            if r["faltan"]:
-                partes.append(f"{r['faltan']} sin archivo en disco")
-            if r["fallidos"]:
-                partes.append(f"{r['fallidos']} con error (ver el registro)")
-            flash("Cifrado sincronizado: " + ", ".join(partes) + ".",
-                  "error" if r["fallidos"] else "success")
         return redirect(url_for("admin"))
 
     users = db.execute("SELECT * FROM users ORDER BY is_admin DESC, username").fetchall()
-    return render_template("admin.html", users=users, cifrado_estado=estado_cifrado(db))
+    return render_template("admin.html", users=users)
+
+
+@app.route("/admin/cifrado", methods=["GET", "POST"])
+@login_required
+def adminCifrado() -> Response | str:
+    """Estado del cifrado en disco y de la clave maestra; el POST sincroniza."""
+    if not current_user.is_admin:
+        abort(403)
+    db = get_db()
+    if request.method == "POST":
+        r = sincronizar_cifrado(db)
+        partes = [f"{r['cifrados']} cifrado(s)", f"{r['descifrados']} descifrado(s)"]
+        if r["corregidos"]:
+            partes.append(f"{r['corregidos']} corregido(s)")
+        if r["faltan"]:
+            partes.append(f"{r['faltan']} sin archivo en disco")
+        if r["fallidos"]:
+            partes.append(f"{r['fallidos']} con error (ver el registro)")
+        flash("Cifrado sincronizado: " + ", ".join(partes) + ".",
+              "error" if r["fallidos"] else "success")
+        return redirect(url_for("adminCifrado"))
+
+    return render_template(
+        "cifrado.html",
+        archivos=estado_cifrado(db),
+        clave=cifrado.estadoClave(DATA_DIR, os.environ.get("MASTER_KEY"), CLAVE_MAESTRA),
+    )
 
 
 @app.route("/api/health")
@@ -2417,17 +2435,22 @@ def _tupla_version(v):
     return tuple(int(x) if x.isdigit() else 0 for x in v.split("."))
 
 
+NOVEDADES = novedades.ConsultaNovedades(__version__)
+
+
 @app.route("/api/version")
 @login_required
 def api_version():
     if not current_user.is_admin:
         abort(403)
-    ultima = version_publicada(forzar=request.args.get("forzar") == "1")
+    forzar = request.args.get("forzar") == "1"
+    ultima = version_publicada(forzar=forzar)
+    alDia = None if ultima is None else _tupla_version(ultima) <= _tupla_version(__version__)
     return jsonify({
         "instalada": __version__,
         "ultima": ultima,
-        "al_dia": None if ultima is None
-                  else _tupla_version(ultima) <= _tupla_version(__version__),
+        "al_dia": alDia,
+        "novedades": NOVEDADES.hasta(ultima, forzar=forzar) if alDia is False else [],
     })
 
 
