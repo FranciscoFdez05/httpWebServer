@@ -81,6 +81,14 @@ def nombreValido(propuesto: str) -> str:
     return nombre
 
 
+def confirmaNombre(nombre: str, escrito: str) -> bool:
+    """Si lo escrito para confirmar el borrado es el nombre de la carpeta.
+
+    Distingue mayúsculas; los espacios de más no cuentan, como al crearla.
+    """
+    return " ".join(unicodedata.normalize("NFC", escrito).split()) == nombre
+
+
 class RepositorioCarpetas:
     """Acceso a la tabla `folders`. Quien llama confirma la transacción."""
 

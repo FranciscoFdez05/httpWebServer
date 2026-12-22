@@ -2365,6 +2365,7 @@ input[type="number"]:disabled::-webkit-inner-spin-button {
   font-weight: 400;
 }
 
+.carpeta-form .btn:disabled { opacity: 0.5; cursor: not-allowed; }
 .carpeta-form { display: flex; flex-wrap: wrap; gap: 0.6rem; }
 .carpeta-form input[type="text"] {
   flex: 1 1 14rem;

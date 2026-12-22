@@ -6,6 +6,27 @@ y el versionado es [semántico](https://semver.org/lang/es/).
 `docker-update.sh` imprime la sección de la versión nueva al actualizar, así
 que el primer bloque `## [...]` de este fichero es lo que verá quien despliegue.
 
+## [2.3.1] - 2026-12-22
+
+### Añadido
+- **Ver todos**: en la portada, junto a las carpetas, abre una lista con todos
+  los archivos a los que tienes acceso, estén dentro o fuera de una carpeta.
+
+### Cambiado
+- **Eliminar una carpeta** abre una ventana de confirmación en la que hay que
+  escribir su nombre. Sus archivos siguen sin borrarse: vuelven a la portada.
+
+### Arreglado
+- **«No se pudo contactar con el servidor» al actualizar**: salía si la página
+  llevaba más de una hora abierta, porque caducaba el token de seguridad del
+  formulario. Ahora dura lo que la sesión, también al subir archivos.
+- Si el servidor rechaza la actualización, la ventana dice el código y qué hacer
+  en vez de hablar de un fallo de conexión.
+
+### Al actualizar desde la 2.3.0
+- No cambia la base de datos ni hay variables nuevas.
+- Si te sale ese aviso al actualizar a esta versión, recarga la página y repite.
+
 ## [2.3.0] - 2026-12-22
 
 ### Añadido

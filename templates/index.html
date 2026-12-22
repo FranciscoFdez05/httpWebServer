@@ -7,6 +7,7 @@
      no llega a ellos. #}
   {% set iconos = {
     'carpeta': 'M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z',
+    'todos': 'M12 2L2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5',
     'descargar': 'M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3',
     'comando': 'M4 17l6-6-6-6M12 19h8',
     'vista': 'M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8zM12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z',
@@ -26,6 +27,8 @@
     <p class="page-sub">
       {% if carpeta %}
         <a href="{{ url_for('index') }}">Archivos</a> / <strong class="carpeta-actual">{{ carpeta.name }}</strong> ·
+      {% elif ver_todos %}
+        <a href="{{ url_for('index') }}">Archivos</a> / <strong class="carpeta-actual">Todos</strong> ·
       {% endif %}
       {{ files | length }} archivo{{ '' if files | length == 1 else 's' }}
     </p>
@@ -52,12 +55,9 @@
     {% if gestiona_carpeta %}
       <button type="button" class="btn btn-ghost" data-action="open-modal"
               data-modal="carpeta-overlay">{{ icono(iconos.editar) }}Renombrar</button>
-      <form method="post" action="{{ url_for('borrarCarpeta', folder_id=carpeta.id) }}"
-            data-confirm="¿Eliminar la carpeta «{{ carpeta.name }}»? Sus archivos no se borran: vuelven a la portada.">
-        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-        <button type="submit" class="btn btn-ghost">{{ icono(iconos.eliminar) }}Eliminar carpeta</button>
-      </form>
-    {% elif current_user.is_authenticated and not carpeta %}
+      <button type="button" class="btn btn-ghost" data-action="open-modal"
+              data-modal="borrar-carpeta-overlay">{{ icono(iconos.eliminar) }}Eliminar carpeta</button>
+    {% elif current_user.is_authenticated and not carpeta and not ver_todos %}
       <button type="button" class="btn btn-ghost" data-action="open-modal"
               data-modal="carpeta-overlay">{{ icono(iconos.carpeta) }}Nueva carpeta</button>
     {% endif %}
@@ -77,8 +77,13 @@
     <p class="hint">Estás viendo solo los archivos públicos. <a href="{{ url_for('login') }}">Inicia sesión</a> para ver tus archivos privados.</p>
   {% endif %}
 
-  {% if carpetas and not carpeta %}
+  {% if carpetas and not carpeta and not ver_todos %}
     <nav class="carpetas" aria-label="Carpetas">
+      <a class="carpeta" href="{{ url_for('verTodos') }}" title="Todos los archivos, dentro y fuera de las carpetas">
+        {{ icono(iconos.todos) }}
+        <span class="carpeta-nombre">Ver todos</span>
+        <span class="carpeta-datos">{{ files | length }}</span>
+      </a>
       {% for c in carpetas %}
         <a class="carpeta" href="{{ url_for('verCarpeta', folder_id=c.id) }}">
           {{ icono(iconos.carpeta) }}
@@ -137,7 +142,7 @@
       <form method="post" action="{{ url_for('accionLote') }}" id="lote-form"
             class="lote-barra hidden" aria-live="polite">
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-        <input type="hidden" name="origen" value="{{ carpeta.id if carpeta else '' }}">
+        <input type="hidden" name="origen" value="{{ origen }}">
         <span id="lote-cuenta">0 seleccionados</span>
         <select name="accion" id="lote-accion" aria-label="Acción en lote">
           <option value="move">Mover a carpeta</option>
@@ -176,9 +181,10 @@
         </thead>
         <tbody id="file-rows">
           {% for f in files %}
-            {# Los que están en una carpeta solo salen en la portada al buscar. #}
+            {# Los que están en una carpeta solo salen en la portada al buscar;
+               en «Ver todos» salen siempre, con la carpeta indicada. #}
             {% set enCarpeta = f.folder_id is not none and not carpeta %}
-            <tr {% if enCarpeta %}class="hidden" data-en-carpeta {% endif %}data-nombre="{{ f.original_name }}"
+            <tr {% if enCarpeta and not ver_todos %}class="hidden" data-en-carpeta {% endif %}data-nombre="{{ f.original_name }}"
                 data-mime="{{ f.mime_type }}"
                 data-visibility="{{ f.visibility }}"
                 data-uploader="{{ f.uploader_name }}"
@@ -261,6 +267,7 @@
                   {% if supports_metadata_removal(f.original_name, f.mime_type) %}
                     <form method="post" action="{{ url_for('strip_metadata', file_id=f.id) }}"
                           data-confirm="¿Eliminar los metadatos de este archivo?">
+                      <input type="hidden" name="origen" value="{{ origen }}">
                       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                       <button type="submit" class="btn btn-icon"
                               title="Quitar metadatos" aria-label="Quitar metadatos">{{ icono(iconos.quitarMetadatos) }}</button>
@@ -272,6 +279,7 @@
                 {% if puedeGestionar %}
                   <form class="accion-peligrosa" method="post" action="{{ url_for('delete_file', file_id=f.id) }}"
                         data-confirm="¿Eliminar este archivo? No se puede deshacer.">
+                    <input type="hidden" name="origen" value="{{ origen }}">
                     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                     <button type="submit" class="btn btn-icon btn-icon-danger"
                             title="Eliminar" aria-label="Eliminar">{{ icono(iconos.eliminar) }}</button>
@@ -292,7 +300,32 @@
     <p>No hay archivos para mostrar todavía.</p>
   {% endif %}
 
-  {% if gestiona_carpeta or (current_user.is_authenticated and not carpeta) %}
+  {% if gestiona_carpeta %}
+    <div class="modal-overlay" id="borrar-carpeta-overlay">
+      <div class="modal" role="dialog" aria-modal="true" aria-labelledby="borrar-carpeta-titulo">
+        <div class="modal-header">
+          <h2 id="borrar-carpeta-titulo">Eliminar carpeta</h2>
+          <button type="button" class="modal-close" aria-label="Cerrar"
+                  data-action="close-modal" data-modal="borrar-carpeta-overlay">&times;</button>
+        </div>
+        <div class="modal-body">
+          <p>Vas a eliminar la carpeta «<strong class="carpeta-actual">{{ carpeta.name }}</strong>».
+            Sus archivos no se borran: vuelven a la portada.</p>
+          <p class="hint" id="borrar-carpeta-ayuda">Escribe el nombre de la carpeta para confirmar, respetando las mayúsculas.</p>
+          <form method="post" class="carpeta-form" data-confirmar-nombre="{{ carpeta.name }}"
+                action="{{ url_for('borrarCarpeta', folder_id=carpeta.id) }}">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <input type="text" name="confirmacion" required autocomplete="off" autocapitalize="off"
+                   spellcheck="false" placeholder="{{ carpeta.name }}"
+                   aria-label="Nombre de la carpeta" aria-describedby="borrar-carpeta-ayuda">
+            <button type="submit" class="btn btn-danger">Eliminar</button>
+          </form>
+        </div>
+      </div>
+    </div>
+  {% endif %}
+
+  {% if gestiona_carpeta or (current_user.is_authenticated and not carpeta and not ver_todos) %}
     <div class="modal-overlay" id="carpeta-overlay">
       <div class="modal">
         <div class="modal-header">

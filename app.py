@@ -54,7 +54,7 @@ import tls
 # para etiquetar la imagen que construye (porfolio de imágenes etiquetadas =
 # poder volver atrás en segundos) y /api/health la devuelve para saber qué
 # versión está realmente en marcha, no cuál crees que desplegaste.
-__version__ = "2.3.0"
+__version__ = "2.3.1"
 
 # Explicit allowlist of MIME types that are safe to render inline (never
 # includes text/html, xml, or svg, which could execute script if previewed
@@ -442,6 +442,10 @@ if BEHIND_PROXY or TLS.gestionado():
 
 app.config["PERMANENT_SESSION_LIFETIME"] = timedelta(days=30)
 app.config["REMEMBER_COOKIE_DURATION"] = timedelta(days=30)
+# El token CSRF dura lo que la sesión, a la que va ligado. Flask-WTF lo caduca
+# por defecto a la hora: con la página abierta más tiempo, todo lo que envía
+# algo (subir, actualizar…) fallaba con un 400.
+app.config["WTF_CSRF_TIME_LIMIT"] = None
 # La cookie de sesión y la de "recuérdame" no las necesita nunca JavaScript, y
 # SameSite=Lax evita que un sitio de terceros dispare peticiones autenticadas.
 app.config["SESSION_COOKIE_HTTPONLY"] = True
@@ -1296,12 +1300,20 @@ def urlDeCarpeta(carpetaId: int | None) -> str:
     return url_for("verCarpeta", folder_id=carpetaId)
 
 
+# Valor de «origen» en los formularios enviados desde la vista «Ver todos».
+ORIGEN_TODOS = "todos"
+
+
 def volverAlListado(carpetaId: int | None) -> Response:
     """Vuelve a la carpeta tras un cambio, o a la portada si ya no se ve.
 
-    Pasa al sacar el último archivo propio de una carpeta ajena (la
+    Si el formulario se envió desde «Ver todos», vuelve a esa vista.
+
+    Lo de no verse pasa al sacar el último archivo propio de una carpeta ajena (la
     administración pudo meterlo ahí): deja de verse y daría un 404.
     """
+    if request.form.get("origen") == ORIGEN_TODOS:
+        return redirect(url_for("verTodos"))
     if carpetaId is not None:
         carpeta = carpetas.RepositorioCarpetas(get_db()).obtener(carpetaId)
         if carpeta is None or not (
@@ -1355,8 +1367,8 @@ def carpetaDeFormulario(valor: str) -> int | None:
     raise carpetas.ErrorCarpeta("La carpeta elegida no existe o no es tuya.")
 
 
-def _paginaArchivos(folderId: int | None) -> str:
-    """Portada (folderId None) o contenido de una carpeta.
+def _paginaArchivos(folderId: int | None, todos: bool = False) -> str:
+    """Portada (folderId None), contenido de una carpeta o todo junto (todos).
 
     Una carpeta se ve si es propia, si se es administración o si contiene algún
     archivo al que se tiene acceso.
@@ -1378,6 +1390,8 @@ def _paginaArchivos(folderId: int | None) -> str:
         # En la portada van también los que están en carpetas: app.js los
         # enseña al buscar, y sin búsqueda la plantilla los deja ocultos.
         files=visibles,
+        ver_todos=todos,
+        origen=ORIGEN_TODOS if todos else folderId or "",
         carpeta=actual,
         carpetas=listado,
         nombres_carpeta={c["id"]: c["name"] for c in listado},
@@ -1386,6 +1400,12 @@ def _paginaArchivos(folderId: int | None) -> str:
         gestiona_carpeta=actual is not None and _puedeGestionarCarpeta(actual),
         max_nombre_carpeta=carpetas.LONGITUD_MAXIMA_NOMBRE,
     )
+
+
+@app.route("/all")
+def verTodos() -> str:
+    """Todos los archivos accesibles, estén o no en una carpeta."""
+    return _paginaArchivos(None, todos=True)
 
 
 @app.route("/folder/<int:folder_id>")
@@ -1432,8 +1452,15 @@ def renombrarCarpeta(folder_id: int) -> Response:
 @app.route("/folder/<int:folder_id>/delete", methods=["POST"])
 @login_required
 def borrarCarpeta(folder_id: int) -> Response:
-    """Borra la carpeta; los archivos vuelven a la portada."""
+    """Borra la carpeta; los archivos vuelven a la portada.
+
+    Hay que escribir su nombre. Se comprueba aquí y no solo en app.js: también
+    protege si la renombraron mientras el diálogo estaba abierto.
+    """
     carpeta = carpetaGestionable(folder_id)
+    if not carpetas.confirmaNombre(carpeta["name"], request.form.get("confirmacion", "")):
+        flash("El nombre escrito no coincide: la carpeta no se ha eliminado.", "error")
+        return redirect(urlDeCarpeta(folder_id))
     db = get_db()
     carpetas.RepositorioCarpetas(db).borrar(folder_id)
     db.commit()
@@ -2013,7 +2040,7 @@ def strip_metadata(file_id):
 
     if ext not in IMAGE_EXTENSIONS and row["mime_type"] != "application/pdf":
         flash("Este tipo de archivo no soporta eliminación de metadatos.", "error")
-        return redirect(urlDeCarpeta(row["folder_id"]))
+        return volverAlListado(row["folder_id"])
 
     # Se escribe en un temporal del MISMO directorio y solo al final se sustituye
     # el original con os.replace, que es atómico. Antes se reescribía el fichero
@@ -2064,14 +2091,14 @@ def strip_metadata(file_id):
             "El original no se ha modificado.",
             "error",
         )
-        return redirect(urlDeCarpeta(row["folder_id"]))
+        return volverAlListado(row["folder_id"])
     finally:
         copias.close()
 
     db.execute("UPDATE files SET size_bytes = ? WHERE id = ?", (new_size, file_id))
     db.commit()
     flash("Metadatos eliminados correctamente.", "success")
-    return redirect(urlDeCarpeta(row["folder_id"]))
+    return volverAlListado(row["folder_id"])
 
 
 @app.route("/metadata/<int:file_id>")

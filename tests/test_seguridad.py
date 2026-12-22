@@ -165,3 +165,31 @@ def test_csrf_protege_los_formularios(crear_app):
     crear_usuario(modulo, "ana", "contrasena-larga")
     cliente = modulo.app.test_client()
     assert cliente.post("/login", data={"username": "ana", "password": "x"}).status_code == 400
+
+
+def test_el_token_csrf_dura_lo_que_la_sesion(modulo, monkeypatch):
+    """Con el límite de una hora de Flask-WTF, una página abierta más tiempo
+    seguía consultando bien, pero «Actualizar» recibía un 400."""
+    import re
+
+    from itsdangerous import TimestampSigner
+
+    modulo.app.config["WTF_CSRF_ENABLED"] = True
+    monkeypatch.setattr(modulo, "version_publicada", lambda forzar=False: "999.0.0")
+    cliente = modulo.app.test_client()
+
+    def token(ruta):
+        return re.search(r'name="csrf[-_]token" (?:content|value)="([^"]+)"',
+                         cliente.get(ruta).data.decode()).group(1)
+
+    cliente.post("/login", data={"username": "root", "password": "contrasena-de-instalacion",
+                                 "csrf_token": token("/login")})
+    guardado = token("/")
+    original = TimestampSigner.get_timestamp
+    monkeypatch.setattr(TimestampSigner, "get_timestamp", lambda self: original(self) + 2 * 3600)
+
+    respuesta = cliente.post("/api/actualizacion", headers={"X-CSRFToken": guardado})
+    # 503 en JSON: pasa el CSRF y llega a decir que en los tests no hay vigilante.
+    assert (respuesta.status_code, respuesta.is_json) == (503, True), respuesta.data
+    # Sin token se sigue rechazando.
+    assert cliente.post("/api/actualizacion").status_code == 400

@@ -154,7 +154,8 @@ cuenta de administrador. A partir de ahí ya puedes iniciar sesión.
 | Renombrar, editar un texto o subir una versión nueva | Botón **Editar** de su fila (autor o admin) |
 | Crear una carpeta | Botón **Nueva carpeta** de la portada |
 | Meter en una carpeta archivos ya subidos | Casillas de la lista → **Mover a carpeta**, o botón **Editar** de su fila |
-| Renombrar o eliminar una carpeta | Dentro de la carpeta (dueño o admin); sus archivos no se borran |
+| Ver juntos los archivos de dentro y fuera de las carpetas | **Ver todos**, en la portada junto a las carpetas |
+| Renombrar o eliminar una carpeta | Dentro de la carpeta (dueño o admin). Eliminar pide escribir su nombre; sus archivos no se borran |
 | Borrar un archivo | Botón **Eliminar** de su fila (autor o admin) |
 | Borrar o cambiar la visibilidad de varios a la vez | Casillas de la lista → barra de acciones que aparece encima |
 | Pasar un archivo al móvil con un QR, sin iniciar sesión allí | Botón **Enlace QR** de su fila |

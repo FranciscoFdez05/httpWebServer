@@ -35,7 +35,10 @@
   function abrirModalConCampo(id) {
     openModal(id);
     const campo = document.querySelector('#' + id + ' input[type="text"]');
-    if (campo) campo.select();
+    if (campo) {
+      campo.focus();
+      campo.select();
+    }
   }
 
   // ── Vista previa ───────────────────────────────────────────────────────────
@@ -303,7 +306,7 @@
         uploader: d.uploader,
         tamano: Number(d.size) || 0,
         fecha: d.fecha || '',
-        enCarpeta: 'enCarpeta' in d
+        enCarpeta: 'enCarpeta' in d  // solo se marca en la portada
       };
     });
 
@@ -1701,7 +1704,12 @@
         headers: {'X-CSRFToken': tokenCsrf(), 'Accept': 'application/json'},
       })
         .then(function (r) {
-          return r.json().then(function (d) { return {ok: r.ok, d: d}; });
+          // Un rechazo previo a la ruta (sesión cerrada, token no válido) llega
+          // en HTML: el servidor responde, así que no es un fallo de conexión.
+          return r.json().catch(function () {
+            return {error: 'El servidor rechazó la petición (código ' + r.status +
+              '). Recarga la página y vuelve a intentarlo.'};
+          }).then(function (d) { return {ok: r.ok && !d.error, d: d}; });
         })
         .then(function (res) {
           if (res.ok) {
@@ -1881,6 +1889,19 @@
       form.addEventListener('submit', function (e) {
         if (!window.confirm(form.dataset.confirm)) e.preventDefault();
       });
+    });
+
+    // Eliminar una carpeta: el botón se activa al escribir su nombre. El
+    // servidor lo vuelve a comprobar con las mismas reglas.
+    document.querySelectorAll('form[data-confirmar-nombre]').forEach(function (form) {
+      const campo = form.querySelector('input[name="confirmacion"]');
+      const boton = form.querySelector('button[type="submit"]');
+      const comprobar = function () {
+        const escrito = campo.value.normalize('NFC').trim().replace(/\s+/g, ' ');
+        boton.disabled = escrito !== form.dataset.confirmarNombre;
+      };
+      campo.addEventListener('input', comprobar);
+      comprobar();
     });
 
     // Formularios que no deben enviarse dos veces: el segundo envío cancela la

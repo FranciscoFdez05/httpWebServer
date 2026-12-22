@@ -156,6 +156,31 @@ def test_la_portada_oculta_lo_que_esta_en_carpetas_pero_lo_deja_buscar(modulo, e
     assert '<tr data-nombre="dentro.txt"' in dentro and "fuera.txt" not in dentro
 
 
+def test_ver_todos_junta_lo_de_dentro_y_lo_de_fuera(modulo, escena):
+    carpeta = crear(modulo, escena["ana"], "Fotos")
+    subir(escena["ana"], "dentro.txt")
+    subir(escena["ana"], "fuera.txt", visibility="public")
+    mover(escena["ana"], 1, carpeta)
+    assert 'href="/all"' in escena["ana"].get("/").data.decode()
+    cuerpo = escena["ana"].get("/all").data.decode()
+    assert '<tr data-nombre="dentro.txt"' in cuerpo and '<tr data-nombre="fuera.txt"' in cuerpo
+    assert f'class="file-carpeta" href="/folder/{carpeta}"' in cuerpo
+    # Juntar no da acceso: los demás solo ven lo público.
+    for quien in ("luis", "anonimo"):
+        ajeno = escena[quien].get("/all").data.decode()
+        assert "fuera.txt" in ajeno and "dentro.txt" not in ajeno and "Fotos" not in ajeno
+
+
+def test_las_acciones_desde_ver_todos_vuelven_a_ver_todos(modulo, escena):
+    carpeta = crear(modulo, escena["ana"], "Fotos")
+    subir(escena["ana"], "a.txt")
+    ana = escena["ana"]
+    assert 'name="origen" value="todos"' in ana.get("/all").data.decode()
+    assert mover(ana, 1, carpeta, origen="todos").headers["Location"] == "/all"
+    for ruta in ("/strip_metadata/1", "/delete/1"):
+        assert ana.post(ruta, data={"origen": "todos"}).headers["Location"] == "/all"
+
+
 # ── Renombrar y eliminar ─────────────────────────────────────────────────────
 
 def test_nombre_repetido_solo_choca_con_las_propias(modulo, escena):
@@ -171,15 +196,28 @@ def test_renombrar_y_eliminar_solo_dueno_o_administracion(modulo, escena):
     assert escena["luis"].post(f"/folder/{carpeta}/delete").status_code == 404
     escena["ana"].post(f"/folder/{carpeta}/rename", data={"nombre": "Viajes"})
     assert consulta(modulo, "SELECT name FROM folders") == [("Viajes",)]
-    escena["root"].post(f"/folder/{carpeta}/delete")
+    escena["root"].post(f"/folder/{carpeta}/delete", data={"confirmacion": "Viajes"})
     assert consulta(modulo, "SELECT COUNT(*) FROM folders") == [(0,)]
+
+
+@pytest.mark.parametrize("escrito", [None, "", "Fotos", "fotos 2025", "Fotos 2025 x"])
+def test_eliminar_exige_escribir_el_nombre(modulo, escena, escrito):
+    carpeta = crear(modulo, escena["ana"], "Fotos 2025")
+    datos = {} if escrito is None else {"confirmacion": escrito}
+    respuesta = escena["ana"].post(f"/folder/{carpeta}/delete", data=datos)
+    assert respuesta.headers["Location"] == f"/folder/{carpeta}"
+    assert consulta(modulo, "SELECT COUNT(*) FROM folders") == [(1,)]
+
+
+def test_confirmar_ignora_espacios_de_mas_y_la_forma_de_las_tildes():
+    assert carpetas.confirmaNombre("Año nuevo", "  An\u0303o   nuevo ")
 
 
 def test_eliminar_la_carpeta_conserva_los_archivos(modulo, escena):
     carpeta = crear(modulo, escena["ana"], "Fotos")
     subir(escena["ana"], "a.txt", b"hola")
     mover(escena["ana"], 1, carpeta)
-    escena["ana"].post(f"/folder/{carpeta}/delete")
+    escena["ana"].post(f"/folder/{carpeta}/delete", data={"confirmacion": "Fotos"})
     assert carpetaDe(modulo, 1) is None
     assert escena["ana"].get("/download/1").data == b"hola"
 

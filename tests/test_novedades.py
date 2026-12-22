@@ -90,10 +90,16 @@ def test_topes_de_versiones_y_de_longitud():
 
 def test_el_changelog_del_proyecto_se_entiende():
     with open(os.path.join(RAIZ, "CHANGELOG.md"), encoding="utf-8") as fichero:
-        resultado = novedades.extraerNovedades(fichero.read(), "1.3.0")
-    versiones = [n["version"] for n in resultado]
-    assert "2.0.0" in versiones and "1.3.0" not in versiones
+        texto = fichero.read()
+    # Sin nombrar versiones: el tope de MAX_VERSIONES deja fuera a las antiguas
+    # conforme se publican nuevas.
+    publicadas = [linea[4:linea.index("]")] for linea in texto.splitlines()
+                  if linea.startswith("## [")]
+    resultado = novedades.extraerNovedades(texto, publicadas[-1])
+    assert [n["version"] for n in resultado] == publicadas[:-1][:novedades.MAX_VERSIONES]
     assert all(n["texto"] and n["fecha"] for n in resultado)
+    # La instalada no cuenta como novedad.
+    assert [n["version"] for n in novedades.extraerNovedades(texto, publicadas[1])] == publicadas[:1]
 
 
 # ── Caché ────────────────────────────────────────────────────────────────────
