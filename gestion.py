@@ -31,7 +31,8 @@ MAX_IDS_LOTE = 1000
 ACCION_BORRAR = "delete"
 ACCION_PUBLICO = "public"
 ACCION_PRIVADO = "private"
-ACCIONES_LOTE = frozenset({ACCION_BORRAR, ACCION_PUBLICO, ACCION_PRIVADO})
+ACCION_MOVER = "move"
+ACCIONES_LOTE = frozenset({ACCION_BORRAR, ACCION_PUBLICO, ACCION_PRIVADO, ACCION_MOVER})
 
 # mimetypes depende de la tabla del sistema operativo: en Windows ".md" o
 # ".yaml" no tienen tipo y en Linux sí. Por eso, además de text/*, se aceptan

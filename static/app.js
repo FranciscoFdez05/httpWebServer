@@ -31,6 +31,13 @@
     if (overlay) overlay.classList.add('open');
   }
 
+  // Abre un modal con formulario y deja el cursor en su campo de texto.
+  function abrirModalConCampo(id) {
+    openModal(id);
+    const campo = document.querySelector('#' + id + ' input[type="text"]');
+    if (campo) campo.select();
+  }
+
   // ── Vista previa ───────────────────────────────────────────────────────────
   function openPreview(fileId, mimeType, name) {
     const body = document.getElementById('preview-body');
@@ -280,6 +287,7 @@
     const campoOrden = document.getElementById('filtro-orden');
     const cuenta = document.getElementById('filtro-cuenta');
     const vacio = document.getElementById('filtro-vacio');
+    const todoEnCarpetas = document.getElementById('filtro-todo-en-carpetas');
     const tabla = cuerpo.closest('.table-wrap');
 
     // Lo que se compara se calcula una vez al cargar, no en cada tecla.
@@ -294,7 +302,8 @@
         visibilidad: d.visibility,
         uploader: d.uploader,
         tamano: Number(d.size) || 0,
-        fecha: d.fecha || ''
+        fecha: d.fecha || '',
+        enCarpeta: 'enCarpeta' in d
       };
     });
 
@@ -305,11 +314,15 @@
       const uploader = campoUploader.value;
       const comparar = COMPARADORES[campoOrden.value] || COMPARADORES['fecha-desc'];
 
+      const filtrando = Boolean(terminos.length || tipo || visibilidad || uploader);
+
       let visibles = 0;
       filas.forEach(function (f) {
         // Cada palabra por separado: "factura 2025" encuentra
         // "2025-factura-enero.pdf".
+        // En la portada, lo que está en una carpeta solo sale al buscar.
         const coincide =
+          (filtrando || !f.enCarpeta) &&
           terminos.every(function (t) { return f.nombre.indexOf(t) !== -1; }) &&
           (!tipo || f.tipo === tipo) &&
           (!visibilidad || f.visibilidad === visibilidad) &&
@@ -327,10 +340,11 @@
       ordenadas.forEach(function (f) { fragmento.appendChild(f.fila); });
       cuerpo.appendChild(fragmento);
 
-      const filtrando = terminos.length || tipo || visibilidad || uploader;
       cuenta.textContent = filtrando ? visibles + ' de ' + filas.length : '';
       if (tabla) tabla.classList.toggle('hidden', visibles === 0);
-      if (vacio) vacio.classList.toggle('hidden', visibles !== 0);
+      if (vacio) vacio.classList.toggle('hidden', visibles !== 0 || !filtrando);
+      // Hay filas pero ninguna se ve sin filtrar: están todas en carpetas.
+      if (todoEnCarpetas) todoEnCarpetas.classList.toggle('hidden', visibles !== 0 || filtrando);
     };
 
     caja.addEventListener('input', aplicar);
@@ -363,6 +377,7 @@
     const todos = document.getElementById('sel-todos');
     const cuenta = document.getElementById('lote-cuenta');
     const accion = document.getElementById('lote-accion');
+    const carpeta = document.getElementById('lote-carpeta');
 
     const marcadas = function () {
       return casillas.filter(function (c) { return c.checked; });
@@ -376,6 +391,7 @@
     const pintar = function () {
       const n = marcadas().length;
       form.classList.toggle('hidden', n === 0);
+      carpeta.classList.toggle('hidden', accion.value !== 'move');
       cuenta.textContent = n + (n === 1 ? ' seleccionado' : ' seleccionados');
       if (todos) {
         const vis = visibles();
@@ -386,6 +402,7 @@
     };
 
     casillas.forEach(function (c) { c.addEventListener('change', pintar); });
+    accion.addEventListener('change', pintar);
     if (todos) {
       todos.addEventListener('change', function () {
         visibles().forEach(function (c) { c.checked = todos.checked; });
@@ -405,6 +422,8 @@
 
     form.addEventListener('submit', function (e) {
       const n = marcadas().length;
+      // Mover se deshace moviendo otra vez: no hace falta confirmarlo.
+      if (n && accion.value === 'move') return;
       const textos = {
         'delete': '¿Eliminar ' + n + ' archivo(s)? No se puede deshacer.',
         'public': '¿Hacer públicos ' + n + ' archivo(s)? Cualquiera podrá descargarlos sin iniciar sesión.',
@@ -1809,6 +1828,8 @@
 
       if (accion === 'close-modal') {
         closeModal(target.dataset.modal);
+      } else if (accion === 'open-modal') {
+        abrirModalConCampo(target.dataset.modal);
       } else if (accion === 'preview') {
         openPreview(target.dataset.fileId, target.dataset.mime, target.dataset.name);
       } else if (accion === 'wget') {

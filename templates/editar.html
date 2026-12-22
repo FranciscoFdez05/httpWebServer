@@ -43,6 +43,26 @@
       <button type="submit" class="btn">Renombrar</button>
     </form>
 
+    <form method="post" action="{{ url_for('accionLote') }}" class="form-box form-box-wide">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <input type="hidden" name="accion" value="move">
+      <input type="hidden" name="file_ids" value="{{ file.id }}">
+      <input type="hidden" name="origen" value="{{ file.folder_id or '' }}">
+      <h2>Carpeta</h2>
+      <label>
+        Mover a
+        <select name="carpeta">
+          <option value="">Sin carpeta</option>
+          {% for c in carpetas_destino %}
+            <option value="{{ c.id }}"{% if c.id == file.folder_id %} selected{% endif %}>{{ c.name }}{% if c.owner_id != current_user.id %} ({{ c.owner_name }}){% endif %}</option>
+          {% endfor %}
+        </select>
+      </label>
+      <p class="hint">Mover no cambia los permisos ni el enlace de descarga.
+        {% if not carpetas_destino %}Crea carpetas desde la portada.{% endif %}</p>
+      <button type="submit" class="btn">Mover</button>
+    </form>
+
     <form method="post" action="{{ url_for('reemplazarFichero', file_id=file.id) }}"
           enctype="multipart/form-data" class="form-box form-box-wide"
           data-confirm="¿Sustituir el contenido de «{{ file.original_name }}» por el archivo elegido? No se puede deshacer.">
@@ -56,7 +76,7 @@
       <button type="submit" class="btn">Reemplazar</button>
     </form>
 
-    <a class="btn btn-volver" href="{{ url_for('index') }}">Volver a los archivos</a>
+    <a class="btn btn-volver" href="{{ url_de_carpeta(file.folder_id) }}">Volver a los archivos</a>
     </div>
   </div>
 {% endblock %}

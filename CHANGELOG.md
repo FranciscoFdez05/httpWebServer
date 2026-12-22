@@ -6,6 +6,21 @@ y el versionado es [semántico](https://semver.org/lang/es/).
 `docker-update.sh` imprime la sección de la versión nueva al actualizar, así
 que el primer bloque `## [...]` de este fichero es lo que verá quien despliegue.
 
+## [2.3.0] - 2026-12-22
+
+### Añadido
+- **Carpetas**: botón *Nueva carpeta* en la portada. Se puede elegir carpeta al
+  subir, y mover archivos ya subidos con las casillas (*Mover a carpeta*) o desde
+  *Editar*. Cada usuario mete sus archivos en sus carpetas; la administración,
+  cualquier archivo en cualquier carpeta.
+- Una carpeta no cambia los permisos de lo que contiene. Eliminarla no borra sus
+  archivos: vuelven a la portada.
+- El buscador de la portada encuentra también lo que está dentro de las carpetas.
+
+### Al actualizar desde la 2.2.4
+- La base de datos se amplía sola: una tabla nueva y una columna en la de
+  archivos. No hay variables nuevas y los archivos actuales quedan sin carpeta.
+
 ## [2.2.4] - 2026-12-15
 
 ### Arreglado

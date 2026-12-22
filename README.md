@@ -23,6 +23,10 @@ con un solo comando gracias a Docker.
   Desde la lista se pueden seleccionar varios para borrarlos o hacerlos
   públicos o privados de una vez. Todo respeta la cuota, la reserva de disco
   y el cifrado de los archivos privados.
+- **Carpetas**: cada usuario crea las suyas y mete en ellas sus archivos, al
+  subirlos o después. La administración puede meter cualquier archivo en
+  cualquier carpeta. No cambian los permisos: quien puede ver un archivo de una
+  carpeta ve también el nombre de esta, pero no el resto de su contenido.
 - **Cifrado en disco de los archivos privados**: todo archivo privado (solo
   para ti o compartido con usuarios concretos) se guarda cifrado con
   AES-256-GCM y una clave propia por archivo. Quien se lleve el disco o una
@@ -148,6 +152,9 @@ cuenta de administrador. A partir de ahí ya puedes iniciar sesión.
 | Subir archivos y elegir su visibilidad | Botón **Subir archivo** de la portada |
 | Cambiar quién puede ver un archivo ya subido | Botón **Permisos** de su fila |
 | Renombrar, editar un texto o subir una versión nueva | Botón **Editar** de su fila (autor o admin) |
+| Crear una carpeta | Botón **Nueva carpeta** de la portada |
+| Meter en una carpeta archivos ya subidos | Casillas de la lista → **Mover a carpeta**, o botón **Editar** de su fila |
+| Renombrar o eliminar una carpeta | Dentro de la carpeta (dueño o admin); sus archivos no se borran |
 | Borrar un archivo | Botón **Eliminar** de su fila (autor o admin) |
 | Borrar o cambiar la visibilidad de varios a la vez | Casillas de la lista → barra de acciones que aparece encima |
 | Pasar un archivo al móvil con un QR, sin iniciar sesión allí | Botón **Enlace QR** de su fila |

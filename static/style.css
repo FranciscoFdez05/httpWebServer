@@ -2296,8 +2296,8 @@ input[type="number"]:disabled::-webkit-inner-spin-button {
 .editor-texto:focus { outline: none; border-color: var(--brand-from); }
 
 /* editar.html reutiliza la rejilla de share.html: el editor a la izquierda, con
-   más ancho, y Nombre y Reemplazar a la derecha. Si el archivo no es de texto
-   no hay editor y esos dos van lado a lado. */
+   más ancho, y Nombre, Carpeta y Reemplazar a la derecha. Si el archivo no es de
+   texto no hay editor y esos tres se reparten en dos columnas. */
 .editar-rejilla { max-width: 960px; }
 /* Los botones quedan a la misma altura aunque un panel tenga más texto. */
 .editar-rejilla > .form-box > .btn { margin-top: auto; }
@@ -2306,8 +2306,74 @@ input[type="number"]:disabled::-webkit-inner-spin-button {
 @media (min-width: 1100px) {
   .editar-rejilla:has(> .form-box-editor) {
     grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
-    grid-template-rows: auto 1fr;
+    grid-template-rows: auto auto 1fr;
     max-width: none;
   }
-  .editar-rejilla > .form-box-editor { grid-row: 1 / span 2; }
+  .editar-rejilla > .form-box-editor { grid-row: 1 / span 3; }
 }
+
+/* ── Carpetas ──────────────────────────────────────────────────────────────── */
+/* Con alto máximo y scroll propio: la portada va a pantalla fija y muchas
+   carpetas dejarían sin sitio a la lista de archivos. */
+.carpetas {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(13rem, 1fr));
+  gap: 0.6rem;
+  max-height: 10.5rem;
+  margin-bottom: 1rem;
+  overflow-y: auto;
+}
+.carpeta {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  min-width: 0;
+  padding: 0.65rem 0.85rem;
+  background: var(--bg-panel);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  color: var(--text);
+  font-size: 0.9rem;
+  text-decoration: none;
+  transition: border-color 0.15s ease;
+}
+.carpeta:hover { border-color: var(--brand-from); }
+/* Por dentro: la caja con scroll recortaría un contorno exterior. */
+.carpeta:focus-visible { outline: 2px solid var(--brand-from); outline-offset: -2px; }
+.carpeta svg { flex-shrink: 0; color: var(--accent); }
+.carpeta-nombre {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+}
+.carpeta-datos { flex-shrink: 0; color: var(--text-muted); font-size: 0.8rem; }
+
+.page-sub a { color: inherit; }
+.carpeta-actual { color: var(--text); overflow-wrap: anywhere; }
+.page-tools { flex-wrap: wrap; }
+
+.file-carpeta {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  margin-left: 0.6rem;
+  color: var(--text-muted);
+  font-size: 0.8rem;
+  font-weight: 400;
+}
+
+.carpeta-form { display: flex; flex-wrap: wrap; gap: 0.6rem; }
+.carpeta-form input[type="text"] {
+  flex: 1 1 14rem;
+  min-width: 0;
+  padding: 0.6rem 0.7rem;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--bg);
+  color: var(--text);
+  font-size: 0.95rem;
+}
+.carpeta-form input[type="text"]:focus { outline: none; border-color: var(--accent); }

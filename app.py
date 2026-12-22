@@ -15,6 +15,7 @@ import tempfile
 import time
 import urllib.request
 import uuid
+from collections import Counter
 from contextlib import ExitStack, contextmanager
 from datetime import datetime, timedelta, timezone
 from urllib.parse import urlsplit
@@ -39,6 +40,7 @@ from pypdf import PdfReader, PdfWriter
 import accesos
 import actualizacion
 import ajustes
+import carpetas
 import cifrado
 import enlaces
 import estado
@@ -52,7 +54,7 @@ import tls
 # para etiquetar la imagen que construye (porfolio de imágenes etiquetadas =
 # poder volver atrás en segundos) y /api/health la devuelve para saber qué
 # versión está realmente en marcha, no cuál crees que desplegaste.
-__version__ = "2.2.4"
+__version__ = "2.3.0"
 
 # Explicit allowlist of MIME types that are safe to render inline (never
 # includes text/html, xml, or svg, which could execute script if previewed
@@ -808,6 +810,7 @@ def init_db():
     # archivos que nunca se han modificado: no hay una fecha real que poner.
     if "modified_at" not in existing_columns:
         db.execute("ALTER TABLE files ADD COLUMN modified_at TEXT")
+    carpetas.migrar(db)
     if added_metadata_columns:
         for row in db.execute("SELECT id, original_name, stored_name FROM files"):
             file_path = os.path.join(UPLOAD_DIR, row["stored_name"])
@@ -1265,6 +1268,7 @@ def template_helpers():
         human_size=human_size,
         is_previewable=is_previewable,
         supports_metadata_removal=supports_metadata_removal,
+        url_de_carpeta=urlDeCarpeta,
         exiftool_disponible=EXIFTOOL_DISPONIBLE,
         enlaces_qr_activos=enlaces_qr_activos(),
         min_password_length=longitud_minima_password(),
@@ -1277,8 +1281,165 @@ def template_helpers():
 
 @app.route("/")
 def index():
-    files = visible_files_for_current_user()
-    return render_template("index.html", files=files)
+    return _paginaArchivos(None)
+
+
+# ── Carpetas ──────────────────────────────────────────────────────────────────
+# Cada usuario mete SUS archivos en SUS carpetas; la administración, cualquier
+# archivo en cualquier carpeta. Una carpeta no da acceso a lo que contiene:
+# cada archivo conserva sus permisos.
+
+def urlDeCarpeta(carpetaId: int | None) -> str:
+    """Listado de la carpeta, o la portada si no hay carpeta."""
+    if carpetaId is None:
+        return url_for("index")
+    return url_for("verCarpeta", folder_id=carpetaId)
+
+
+def volverAlListado(carpetaId: int | None) -> Response:
+    """Vuelve a la carpeta tras un cambio, o a la portada si ya no se ve.
+
+    Pasa al sacar el último archivo propio de una carpeta ajena (la
+    administración pudo meterlo ahí): deja de verse y daría un 404.
+    """
+    if carpetaId is not None:
+        carpeta = carpetas.RepositorioCarpetas(get_db()).obtener(carpetaId)
+        if carpeta is None or not (
+            _puedeGestionarCarpeta(carpeta)
+            or any(f["folder_id"] == carpetaId for f in visible_files_for_current_user())
+        ):
+            carpetaId = None
+    return redirect(urlDeCarpeta(carpetaId))
+
+
+def _puedeGestionarCarpeta(carpeta: sqlite3.Row) -> bool:
+    return current_user.is_authenticated and (
+        current_user.is_admin or current_user.id == carpeta["owner_id"]
+    )
+
+
+def carpetasGestionables() -> list[sqlite3.Row]:
+    """Carpetas en las que el usuario actual puede meter archivos."""
+    if not current_user.is_authenticated:
+        return []
+    repositorio = carpetas.RepositorioCarpetas(get_db())
+    return repositorio.todas() if current_user.is_admin else repositorio.deUsuario(current_user.id)
+
+
+def carpetaGestionable(folderId: int) -> sqlite3.Row:
+    """Carpeta si quien pide puede gestionarla.
+
+    Raises:
+        NotFound: 404 si no existe o es de otro. No se distingue para no
+            revelar qué carpetas privadas hay.
+    """
+    carpeta = carpetas.RepositorioCarpetas(get_db()).obtener(folderId)
+    if carpeta is None or not _puedeGestionarCarpeta(carpeta):
+        abort(404)
+    return carpeta
+
+
+def carpetaDeFormulario(valor: str) -> int | None:
+    """Carpeta de destino elegida en un formulario; vacío es sin carpeta.
+
+    Raises:
+        carpetas.ErrorCarpeta: Si no existe o no es del usuario.
+    """
+    if not valor:
+        return None
+    # Como mucho 18 cifras: SQLite no admite enteros de más de 64 bits.
+    if valor.isascii() and valor.isdigit() and len(valor) <= 18:
+        carpeta = carpetas.RepositorioCarpetas(get_db()).obtener(int(valor))
+        if carpeta is not None and _puedeGestionarCarpeta(carpeta):
+            return carpeta["id"]
+    raise carpetas.ErrorCarpeta("La carpeta elegida no existe o no es tuya.")
+
+
+def _paginaArchivos(folderId: int | None) -> str:
+    """Portada (folderId None) o contenido de una carpeta.
+
+    Una carpeta se ve si es propia, si se es administración o si contiene algún
+    archivo al que se tiene acceso.
+    """
+    visibles = visible_files_for_current_user()
+    cuantos = Counter(f["folder_id"] for f in visibles if f["folder_id"] is not None)
+    listado = [
+        c for c in carpetas.RepositorioCarpetas(get_db()).todas()
+        if c["id"] in cuantos or _puedeGestionarCarpeta(c)
+    ]
+    actual = None
+    if folderId is not None:
+        actual = next((c for c in listado if c["id"] == folderId), None)
+        if actual is None:
+            abort(404)
+        visibles = [f for f in visibles if f["folder_id"] == folderId]
+    return render_template(
+        "index.html",
+        # En la portada van también los que están en carpetas: app.js los
+        # enseña al buscar, y sin búsqueda la plantilla los deja ocultos.
+        files=visibles,
+        carpeta=actual,
+        carpetas=listado,
+        nombres_carpeta={c["id"]: c["name"] for c in listado},
+        archivos_por_carpeta=cuantos,
+        carpetas_destino=[c for c in listado if _puedeGestionarCarpeta(c)],
+        gestiona_carpeta=actual is not None and _puedeGestionarCarpeta(actual),
+        max_nombre_carpeta=carpetas.LONGITUD_MAXIMA_NOMBRE,
+    )
+
+
+@app.route("/folder/<int:folder_id>")
+def verCarpeta(folder_id: int) -> str:
+    return _paginaArchivos(folder_id)
+
+
+@app.route("/folders", methods=["POST"])
+@login_required
+def crearCarpeta() -> Response:
+    db = get_db()
+    try:
+        nombre = carpetas.nombreValido(request.form.get("nombre", ""))
+        folderId = carpetas.RepositorioCarpetas(db).crear(
+            nombre, current_user.id, ahora().isoformat())
+    except carpetas.ErrorCarpeta as error:
+        db.rollback()
+        flash(error.mensaje, "error")
+        return redirect(url_for("index"))
+    db.commit()
+    log.info("Carpeta %s creada por %s", folderId, current_user.username)
+    flash(f"Carpeta «{nombre}» creada.", "success")
+    return redirect(url_for("index"))
+
+
+@app.route("/folder/<int:folder_id>/rename", methods=["POST"])
+@login_required
+def renombrarCarpeta(folder_id: int) -> Response:
+    carpetaGestionable(folder_id)
+    db = get_db()
+    try:
+        nombre = carpetas.nombreValido(request.form.get("nombre", ""))
+        carpetas.RepositorioCarpetas(db).renombrar(folder_id, nombre)
+    except carpetas.ErrorCarpeta as error:
+        db.rollback()
+        flash(error.mensaje, "error")
+        return redirect(urlDeCarpeta(folder_id))
+    db.commit()
+    log.info("Carpeta %s renombrada por %s", folder_id, current_user.username)
+    flash(f"La carpeta se llama ahora «{nombre}».", "success")
+    return redirect(urlDeCarpeta(folder_id))
+
+
+@app.route("/folder/<int:folder_id>/delete", methods=["POST"])
+@login_required
+def borrarCarpeta(folder_id: int) -> Response:
+    """Borra la carpeta; los archivos vuelven a la portada."""
+    carpeta = carpetaGestionable(folder_id)
+    db = get_db()
+    carpetas.RepositorioCarpetas(db).borrar(folder_id)
+    db.commit()
+    log.info("Carpeta %s borrada por %s", folder_id, current_user.username)
+    flash(f"Carpeta «{carpeta['name']}» eliminada. Sus archivos siguen en la portada.", "success")
+    return redirect(url_for("index"))
 
 
 def _aviso_conexion() -> dict | None:
@@ -1387,6 +1548,12 @@ def upload():
         visibility_choice = request.form.get("visibility", "private_me")
         selected_users = request.form.getlist("shared_users")
 
+        try:
+            folder_id = carpetaDeFormulario(request.form.get("carpeta", ""))
+        except carpetas.ErrorCarpeta as error:
+            flash(error.mensaje, "error")
+            return redirect(url_for("upload"))
+
         if not uploaded_files:
             flash("Debes seleccionar al menos un archivo.", "error")
             return redirect(url_for("upload"))
@@ -1462,9 +1629,11 @@ def upload():
             mime_type = mimetypes.guess_type(original_name)[0] or "application/octet-stream"
 
             cur = db.execute(
-                "INSERT INTO files (original_name, stored_name, uploader_id, visibility, uploaded_at, size_bytes, mime_type, encrypted) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                (original_name, stored_name, current_user.id, visibility, uploaded_at, size_bytes, mime_type, int(encrypted)),
+                "INSERT INTO files (original_name, stored_name, uploader_id, visibility, uploaded_at, size_bytes, mime_type, encrypted, folder_id) "
+                # La subconsulta deja NULL si borraron la carpeta mientras se
+                # escribía el archivo, en vez de fallar por la clave ajena.
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, (SELECT id FROM folders WHERE id = ?))",
+                (original_name, stored_name, current_user.id, visibility, uploaded_at, size_bytes, mime_type, int(encrypted), folder_id),
             )
             file_id = cur.lastrowid
             count += 1
@@ -1487,17 +1656,22 @@ def upload():
                 flash(f"Se subieron {count} archivo(s). {interrumpido}", "error")
             else:
                 flash(interrumpido, "error")
-            return redirect(url_for("index"))
+            return redirect(urlDeCarpeta(folder_id))
         if count:
             flash(f"{count} archivo(s) subido(s) correctamente.", "success")
         else:
             flash("No se pudo subir ningún archivo.", "error")
-        return redirect(url_for("index"))
+        return redirect(urlDeCarpeta(folder_id))
 
     users = db.execute(
         "SELECT id, username FROM users WHERE id != ? ORDER BY username", (current_user.id,)
     ).fetchall()
-    return render_template("upload.html", users=users)
+    return render_template(
+        "upload.html",
+        users=users,
+        carpetas_destino=carpetasGestionables(),
+        carpeta_elegida=request.args.get("carpeta", type=int),
+    )
 
 
 # La segunda ruta existe para wget/curl: sin --content-disposition guardan el
@@ -1579,7 +1753,7 @@ def file_permissions(file_id):
         except (cifrado.ErrorCifrado, OSError) as exc:
             log.error("Cambio de permisos de %s: %s", row["stored_name"], exc)
             flash("No se pudieron cambiar los permisos: fallo al cifrar o descifrar el archivo.", "error")
-            return redirect(url_for("index"))
+            return redirect(urlDeCarpeta(row["folder_id"]))
         compartidosAntes = {
             r["user_id"]
             for r in db.execute("SELECT user_id FROM file_shares WHERE file_id = ?", (file_id,))
@@ -1613,7 +1787,7 @@ def file_permissions(file_id):
         if revocados:
             flash(f"Se han revocado {revocados} enlace(s) QR: el acceso al archivo "
                   "se ha restringido.", "success")
-        return redirect(url_for("index"))
+        return redirect(urlDeCarpeta(row["folder_id"]))
 
     users = db.execute(
         "SELECT id, username FROM users WHERE id != ? ORDER BY username", (row["uploader_id"],)
@@ -1839,7 +2013,7 @@ def strip_metadata(file_id):
 
     if ext not in IMAGE_EXTENSIONS and row["mime_type"] != "application/pdf":
         flash("Este tipo de archivo no soporta eliminación de metadatos.", "error")
-        return redirect(url_for("index"))
+        return redirect(urlDeCarpeta(row["folder_id"]))
 
     # Se escribe en un temporal del MISMO directorio y solo al final se sustituye
     # el original con os.replace, que es atómico. Antes se reescribía el fichero
@@ -1890,14 +2064,14 @@ def strip_metadata(file_id):
             "El original no se ha modificado.",
             "error",
         )
-        return redirect(url_for("index"))
+        return redirect(urlDeCarpeta(row["folder_id"]))
     finally:
         copias.close()
 
     db.execute("UPDATE files SET size_bytes = ? WHERE id = ?", (new_size, file_id))
     db.commit()
     flash("Metadatos eliminados correctamente.", "success")
-    return redirect(url_for("index"))
+    return redirect(urlDeCarpeta(row["folder_id"]))
 
 
 @app.route("/metadata/<int:file_id>")
@@ -1950,7 +2124,7 @@ def delete_file(file_id):
     borrar_de_disco(row["stored_name"])
     log.info("Archivo %s borrado por %s", file_id, current_user.username)
     flash("Archivo eliminado.", "success")
-    return redirect(url_for("index"))
+    return volverAlListado(row["folder_id"])
 
 
 # ── Gestión de archivos: renombrar, editar, reemplazar y lotes ────────────────
@@ -2074,6 +2248,7 @@ def editarFichero(file_id: int):
         motivo_no_editable=motivo,
         edit_max_kb=EDIT_MAX_KB,
         extension=gestion.extension(row["original_name"]),
+        carpetas_destino=carpetasGestionables(),
     )
 
 
@@ -2259,18 +2434,23 @@ def _cambiarVisibilidadEnLote(db, filas: list[sqlite3.Row], visibility: str) -> 
 @app.route("/bulk", methods=["POST"])
 @login_required
 def accionLote():
-    """Borra o cambia la visibilidad de varios archivos a la vez.
+    """Borra, mueve o cambia la visibilidad de varios archivos a la vez.
 
     Los archivos que el usuario no puede gestionar (o que ya no existen) se
     saltan y se cuentan, en vez de rechazar el lote entero: la selección se
     hace sobre una lista que pudo cambiar desde que se pintó.
     """
+    # Carpeta desde la que se envió el formulario, para volver a ella.
+    origen = request.form.get("origen", type=int)
+    folderId = None
     try:
         accion = gestion.accionDeLote(request.form.get("accion", ""))
         ids = gestion.idsDeFormulario(request.form.getlist("file_ids"))
-    except gestion.ErrorGestion as error:
+        if accion == gestion.ACCION_MOVER:
+            folderId = carpetaDeFormulario(request.form.get("carpeta", ""))
+    except (gestion.ErrorGestion, carpetas.ErrorCarpeta) as error:
         flash(error.mensaje, "error")
-        return redirect(url_for("index"))
+        return volverAlListado(origen)
 
     db = get_db()
     marcas = ",".join("?" * len(ids))
@@ -2280,7 +2460,7 @@ def accionLote():
     omitidos = len(ids) - len(gestionables)
     if not gestionables:
         flash("No tienes permiso sobre ninguno de los archivos seleccionados.", "error")
-        return redirect(url_for("index"))
+        return volverAlListado(origen)
 
     fallidos = 0
     if accion == gestion.ACCION_BORRAR:
@@ -2292,6 +2472,12 @@ def accionLote():
         for fila in gestionables:
             borrar_de_disco(fila["stored_name"])
         mensaje = f"{len(gestionables)} archivo(s) eliminado(s)."
+    elif accion == gestion.ACCION_MOVER:
+        repositorio = carpetas.RepositorioCarpetas(db)
+        repositorio.mover([fila["id"] for fila in gestionables], folderId)
+        db.commit()
+        destino = "fuera de las carpetas" if folderId is None else "en la carpeta elegida"
+        mensaje = f"{len(gestionables)} archivo(s) ahora {destino}."
     else:
         cambiados, fallidos = _cambiarVisibilidadEnLote(db, gestionables, accion)
         texto = "públicos" if accion == gestion.ACCION_PUBLICO else "privados"
@@ -2303,7 +2489,7 @@ def accionLote():
     if fallidos:
         mensaje += f" {fallidos} no se pudieron cambiar (fallo al cifrar o descifrar)."
     flash(mensaje, "error" if fallidos else "success")
-    return redirect(url_for("index"))
+    return volverAlListado(origen)
 
 
 @app.route("/admin", methods=["GET", "POST"])

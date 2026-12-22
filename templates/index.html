@@ -6,6 +6,7 @@
      del bloque porque lo que queda fuera de los bloques en una plantilla hija
      no llega a ellos. #}
   {% set iconos = {
+    'carpeta': 'M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z',
     'descargar': 'M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3',
     'comando': 'M4 17l6-6-6-6M12 19h8',
     'vista': 'M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8zM12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z',
@@ -22,7 +23,12 @@
          stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{ trazo }}"/></svg>
   {%- endmacro %}
   <div class="page-head">
-    <p class="page-sub">{{ files | length }} archivo{{ '' if files | length == 1 else 's' }}</p>
+    <p class="page-sub">
+      {% if carpeta %}
+        <a href="{{ url_for('index') }}">Archivos</a> / <strong class="carpeta-actual">{{ carpeta.name }}</strong> ·
+      {% endif %}
+      {{ files | length }} archivo{{ '' if files | length == 1 else 's' }}
+    </p>
     <div class="page-tools">
     {% if files %}
       {# Lista o bloques: lo aplica app.js y lo recuerda en este navegador. #}
@@ -43,8 +49,20 @@
         </button>
       </div>
     {% endif %}
+    {% if gestiona_carpeta %}
+      <button type="button" class="btn btn-ghost" data-action="open-modal"
+              data-modal="carpeta-overlay">{{ icono(iconos.editar) }}Renombrar</button>
+      <form method="post" action="{{ url_for('borrarCarpeta', folder_id=carpeta.id) }}"
+            data-confirm="¿Eliminar la carpeta «{{ carpeta.name }}»? Sus archivos no se borran: vuelven a la portada.">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <button type="submit" class="btn btn-ghost">{{ icono(iconos.eliminar) }}Eliminar carpeta</button>
+      </form>
+    {% elif current_user.is_authenticated and not carpeta %}
+      <button type="button" class="btn btn-ghost" data-action="open-modal"
+              data-modal="carpeta-overlay">{{ icono(iconos.carpeta) }}Nueva carpeta</button>
+    {% endif %}
     {% if current_user.is_authenticated %}
-      <a class="btn" href="{{ url_for('upload') }}">
+      <a class="btn" href="{{ url_for('upload', carpeta=carpeta.id if gestiona_carpeta else none) }}">
         <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor"
              stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M17 8l-5-5-5 5M12 3v12"/>
@@ -57,6 +75,18 @@
 
   {% if not current_user.is_authenticated %}
     <p class="hint">Estás viendo solo los archivos públicos. <a href="{{ url_for('login') }}">Inicia sesión</a> para ver tus archivos privados.</p>
+  {% endif %}
+
+  {% if carpetas and not carpeta %}
+    <nav class="carpetas" aria-label="Carpetas">
+      {% for c in carpetas %}
+        <a class="carpeta" href="{{ url_for('verCarpeta', folder_id=c.id) }}">
+          {{ icono(iconos.carpeta) }}
+          <span class="carpeta-nombre">{{ c.name }}</span>
+          <span class="carpeta-datos">{{ archivos_por_carpeta[c.id] }}{% if not current_user.is_authenticated or c.owner_id != current_user.id %} · {{ c.owner_name }}{% endif %}</span>
+        </a>
+      {% endfor %}
+    </nav>
   {% endif %}
 
   {% if files %}
@@ -107,11 +137,20 @@
       <form method="post" action="{{ url_for('accionLote') }}" id="lote-form"
             class="lote-barra hidden" aria-live="polite">
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <input type="hidden" name="origen" value="{{ carpeta.id if carpeta else '' }}">
         <span id="lote-cuenta">0 seleccionados</span>
         <select name="accion" id="lote-accion" aria-label="Acción en lote">
+          <option value="move">Mover a carpeta</option>
           <option value="public">Hacer públicos</option>
           <option value="private">Hacer privados</option>
           <option value="delete">Eliminar</option>
+        </select>
+        {# Solo se ve con «Mover a carpeta» (lo decide app.js). #}
+        <select name="carpeta" id="lote-carpeta" aria-label="Carpeta de destino">
+          <option value="">Sin carpeta</option>
+          {% for c in carpetas_destino %}
+            <option value="{{ c.id }}">{{ c.name }}{% if c.owner_id != current_user.id %} ({{ c.owner_name }}){% endif %}</option>
+          {% endfor %}
         </select>
         <button type="submit" class="btn btn-small">Aplicar</button>
         <button type="button" class="btn btn-small btn-ghost" id="lote-limpiar">Quitar selección</button>
@@ -137,7 +176,9 @@
         </thead>
         <tbody id="file-rows">
           {% for f in files %}
-            <tr data-nombre="{{ f.original_name }}"
+            {# Los que están en una carpeta solo salen en la portada al buscar. #}
+            {% set enCarpeta = f.folder_id is not none and not carpeta %}
+            <tr {% if enCarpeta %}class="hidden" data-en-carpeta {% endif %}data-nombre="{{ f.original_name }}"
                 data-mime="{{ f.mime_type }}"
                 data-visibility="{{ f.visibility }}"
                 data-uploader="{{ f.uploader_name }}"
@@ -151,6 +192,9 @@
                 {# Etiqueta con la extensión: solo se ve en la vista de bloques. #}
                 <span class="file-ext" aria-hidden="true">{{ f.original_name.rsplit('.', 1)[-1][:4] if '.' in f.original_name else '?' }}</span>
                 <span class="file-name">{{ f.original_name }}</span>
+                {% if enCarpeta %}
+                  <a class="file-carpeta" href="{{ url_for('verCarpeta', folder_id=f.folder_id) }}">{{ icono(iconos.carpeta) }}{{ nombres_carpeta[f.folder_id] }}</a>
+                {% endif %}
               </td>
               <td class="col-by">{{ f.uploader_name }}</td>
               <td class="col-vis">
@@ -241,8 +285,33 @@
       </table>
     </div>
     <p class="hint hidden" id="filtro-vacio">Ningún archivo coincide con la búsqueda.</p>
+    <p class="hint hidden" id="filtro-todo-en-carpetas">Todos los archivos están en carpetas.</p>
+  {% elif carpeta %}
+    <p>Esta carpeta está vacía.</p>
   {% else %}
     <p>No hay archivos para mostrar todavía.</p>
+  {% endif %}
+
+  {% if gestiona_carpeta or (current_user.is_authenticated and not carpeta) %}
+    <div class="modal-overlay" id="carpeta-overlay">
+      <div class="modal">
+        <div class="modal-header">
+          <h2>{{ 'Renombrar carpeta' if carpeta else 'Nueva carpeta' }}</h2>
+          <button type="button" class="modal-close" aria-label="Cerrar"
+                  data-action="close-modal" data-modal="carpeta-overlay">&times;</button>
+        </div>
+        <div class="modal-body">
+          <form method="post" class="carpeta-form"
+                action="{{ url_for('renombrarCarpeta', folder_id=carpeta.id) if carpeta else url_for('crearCarpeta') }}">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <input type="text" name="nombre" value="{{ carpeta.name if carpeta else '' }}"
+                   maxlength="{{ max_nombre_carpeta }}" required autocomplete="off"
+                   placeholder="Nombre de la carpeta" aria-label="Nombre de la carpeta">
+            <button type="submit" class="btn">{{ 'Renombrar' if carpeta else 'Crear' }}</button>
+          </form>
+        </div>
+      </div>
+    </div>
   {% endif %}
 
   <div class="modal-overlay" id="preview-overlay">

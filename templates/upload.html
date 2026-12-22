@@ -11,6 +11,17 @@
       </label>
       <ul id="file-list" class="file-list"></ul>
 
+      {% if carpetas_destino %}
+        <label>Carpeta
+          <select name="carpeta">
+            <option value="">Sin carpeta</option>
+            {% for c in carpetas_destino %}
+              <option value="{{ c.id }}"{% if c.id == carpeta_elegida %} selected{% endif %}>{{ c.name }}{% if c.owner_id != current_user.id %} ({{ c.owner_name }}){% endif %}</option>
+            {% endfor %}
+          </select>
+        </label>
+      {% endif %}
+
       <fieldset>
         <legend>Visibilidad</legend>
         <label class="radio">
