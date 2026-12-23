@@ -104,6 +104,27 @@ El script se encarga de todo:
    La aplicación no publica ningún puerto: solo se llega a ella a través de
    Caddy.
 
+### 📥 Sin clonar el repositorio
+
+Cada [release](https://github.com/FranciscoFdez05/httpWebServer/releases/latest)
+trae un `.tar.gz` con lo justo para arrancar. La aplicación se descarga ya
+construida de `ghcr.io/franciscofdez05/httpwebserver`, para x86-64 y ARM de 64
+bits (Raspberry Pi 4 o 5).
+
+1. Descarga `httpwebserver-docker-X.Y.Z.tar.gz` de la última release.
+2. Descomprímelo y arranca:
+
+   ```bash
+   tar -xzf httpwebserver-docker-*.tar.gz
+   cd httpwebserver-docker
+   ./docker-up.sh
+   ```
+
+3. Para actualizar, `./docker-update.sh` en esa carpeta o el botón de la web.
+   Hace lo mismo que con el repositorio clonado (copia previa, comprobación y
+   vuelta atrás), pero descarga la última release en vez de hacer `git pull`.
+   Necesita `curl`.
+
 ### 🔧 A mano (sin el script)
 
 ```bash
@@ -390,6 +411,28 @@ comprobación de arranque y vuelta atrás.
 |---|---|---|
 | `ACTUALIZACION_ESPERA_MINUTOS` | 30 | Cuánto se espera una petición sin recoger o una actualización sin noticias antes de admitir otra. |
 | `ACTUALIZACION_LATIDO_MINUTOS` | 5 | Minutos sin señales para dar el vigilante por ausente. |
+
+### 🏷️ Publicar una versión
+
+1. Sube `__version__` en `app.py` y añade su sección `## [X.Y.Z] - AAAA-MM-DD`
+   al `CHANGELOG.md`: será el texto de la release.
+2. Haz commit, súbelo a `main` y espera a que la CI esté en verde.
+3. Crea la etiqueta, con la `v` delante, y súbela:
+
+   ```bash
+   git tag -a vX.Y.Z -m "X.Y.Z"
+   git push origin vX.Y.Z
+   ```
+
+[`release.yml`](.github/workflows/release.yml) pasa los tests, sube la imagen a
+ghcr.io como `X.Y.Z` y `latest`, y al final crea la release con el `.tar.gz`. Si
+algo falla, no hay release. También falla si la etiqueta no coincide con
+`app.py` o si falta la sección del CHANGELOG.
+
+- Haz los pasos 2 y 3 seguidos: la web avisa de la versión nueva en cuanto está
+  en `main`, y las instalaciones sin clonar no la reciben hasta que hay release.
+- Si corriges `release.yml` después de crear la etiqueta, hay que mover la
+  etiqueta al commit nuevo. Solo si esa versión no se ha publicado todavía.
 
 ### Registro y bloqueos
 

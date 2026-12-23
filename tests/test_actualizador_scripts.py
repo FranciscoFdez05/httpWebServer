@@ -170,7 +170,8 @@ def test_cerrojo_de_un_proceso_muerto_se_recupera(entorno):
 @pytest.mark.skipif(hasattr(os, "geteuid") and os.geteuid() == 0,
                     reason="docker-update.sh se niega a correr como root")
 def test_update_a_mano_respeta_el_cerrojo_del_vigilante(entorno):
-    shutil.copy(os.path.join(RAIZ, "docker-update.sh"), entorno["proyecto"] / "docker-update.sh")
+    for nombre in ("docker-update.sh", "docker-puertos.sh", "docker-compose.yml"):
+        shutil.copy(os.path.join(RAIZ, nombre), entorno["proyecto"] / nombre)
     (entorno["proyecto"] / "logs" / "actualizador.lock").mkdir(parents=True)
 
     resultado = subprocess.run(

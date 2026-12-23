@@ -6,6 +6,8 @@ on:
   pull_request:
   # Permite lanzarlo a mano desde la pestaña Actions.
   workflow_dispatch:
+  # release.yml lo reutiliza antes de publicar.
+  workflow_call:
 
 jobs:
   tests:
@@ -35,7 +37,7 @@ jobs:
 
       - name: Sintaxis de los scripts de shell
         run: |
-          for f in docker-up.sh docker-update.sh docker-puertos.sh docker-entrypoint.sh; do
+          for f in docker-up.sh docker-update.sh docker-puertos.sh docker-entrypoint.sh tools/paquete/empaquetar.sh; do
             sh -n "$f" && echo "OK $f"
           done
 
@@ -43,7 +45,8 @@ jobs:
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq shellcheck
           shellcheck --severity=warning docker-up.sh docker-update.sh docker-puertos.sh docker-entrypoint.sh \
-            tools/actualizador/canal.sh tools/actualizador/vigilante.sh tools/actualizador/instalar.sh
+            tools/actualizador/canal.sh tools/actualizador/vigilante.sh tools/actualizador/instalar.sh \
+            tools/paquete/empaquetar.sh
 
       - name: Los scripts leen bien la versión
         run: |
@@ -80,9 +83,30 @@ jobs:
           docker logs prueba
           exit 1
 
+      - name: La imagen no lleva secretos ni datos
+        run: |
+          sobra=$(docker run --rm --entrypoint sh httpwebserver:ci -c \
+            'find /app /data \( -name ".env*" -o -name ".git" -o -name "*.key" -o -name "*.pem" -o -name "*.db" -o -name "*_key" -o -name backups \)')
+          test -z "$sobra" || { echo "::error::Sobran en la imagen: $sobra"; exit 1; }
+
+      - name: Instalar y actualizar desde el paquete de la release
+        run: |
+          docker rm -f prueba
+          v=$(sed -n 's/^__version__ = "\(.*\)"/\1/p' app.py | head -n 1)
+          imagen="ghcr.io/${GITHUB_REPOSITORY,,}"
+          # Con la imagen ya en local los scripts no la descargan: se prueba
+          # la de este commit y no la última publicada.
+          docker tag httpwebserver:ci "$imagen:$v"
+          sh tools/paquete/empaquetar.sh "$v" "$imagen"
+          tar -xzf "dist/httpwebserver-docker-$v.tar.gz" -C "$RUNNER_TEMP"
+          cd "$RUNNER_TEMP/httpwebserver-docker"
+          ./docker-up.sh
+          ./docker-update.sh --sin-pull
+          curl -fsS http://localhost:7080/api/health | grep -F "$v"
+
       - name: Log del contenedor
         if: always()
-        run: docker logs prueba || true
+        run: docker logs prueba || docker logs httpWebServer || true
 
   caddy:
     # El HTTPS contra un Caddy de verdad, con la misma imagen fijada en

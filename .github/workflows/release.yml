@@ -1,0 +1,99 @@
+name: Release
+
+# Al subir una etiqueta vX.Y.Z: tests, imagen en ghcr.io y, solo si todo ha ido
+# bien, la release. Cómo publicar: README, «Publicar una versión».
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  ci:
+    uses: ./.github/workflows/ci.yml
+
+  publicar:
+    needs: ci
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write   # crear la release
+      packages: write   # subir la imagen
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Preparar las notas y el paquete
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          # ghcr.io solo admite minúsculas
+          imagen="ghcr.io/${GITHUB_REPOSITORY,,}"
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+          echo "IMAGEN=$imagen" >> "$GITHUB_ENV"
+          codigo=$(sed -n 's/^__version__ = "\(.*\)"/\1/p' app.py | head -n 1)
+          if [ "$version" != "$codigo" ]; then
+            echo "::error::La etiqueta es $GITHUB_REF_NAME pero app.py dice $codigo"; exit 1
+          fi
+          awk -v c="## [$version]" '/^## \[/{d = index($0, c) == 1; next} d' CHANGELOG.md > notas.md
+          if ! grep -q '[^[:space:]]' notas.md; then
+            echo "::error::El CHANGELOG no tiene la sección [$version]"; exit 1
+          fi
+          sh tools/paquete/empaquetar.sh "$version" "$imagen"
+
+      # Emula ARM para construir también la imagen de Raspberry Pi.
+      - uses: docker/setup-qemu-action@v3
+        with:
+          platforms: arm64
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Comprobar que la imagen ARM arranca
+        run: |
+          docker buildx build --platform linux/arm64 --load -t prueba:arm64 .
+          docker run -d --name arm --platform linux/arm64 -p 7080:7080 \
+            -e SECRET_KEY=clave-de-ci-suficientemente-larga -e PORT=7080 prueba:arm64
+          for i in $(seq 1 120); do
+            if curl -fsS http://localhost:7080/api/health; then exit 0; fi
+            sleep 1
+          done
+          docker logs arm
+          echo "::error::La imagen ARM no responde"; exit 1
+
+      - name: Subir la imagen
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          set -o pipefail
+          # El error sale en el aviso de Actions, sin abrir el registro.
+          log="$RUNNER_TEMP/imagen.log"
+          trap 'echo "::error::$(tail -n 8 "$log" | tr "\r\n" "  ")"' ERR
+          echo "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin 2>&1 | tee "$log"
+          subir() {
+            for intento in 1 2 3; do
+              if docker buildx build --push --platform linux/amd64,linux/arm64 \
+                  --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+                  --label "org.opencontainers.image.version=$VERSION" \
+                  -t "$IMAGEN:$VERSION" -t "$IMAGEN:latest" . 2>&1 | tee "$log"; then
+                return 0
+              fi
+              echo "Fallo al subir la imagen (intento $intento de 3)"
+              sleep 15
+            done
+            return 1
+          }
+          subir
+
+      - name: Crear la release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          # Si ya existe (creada desde la web), se completa.
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" dist/*.tar.gz --clobber
+            gh release edit "$GITHUB_REF_NAME" --title "$VERSION" --notes-file notas.md \
+              --draft=false --prerelease=false --latest
+          else
+            gh release create "$GITHUB_REF_NAME" --verify-tag --latest \
+              --title "$VERSION" --notes-file notas.md dist/*.tar.gz
+          fi

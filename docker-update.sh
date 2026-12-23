@@ -68,7 +68,8 @@ if [ "$(id -u)" -eq 0 ]; then
 fi
 
 SERVICIO="httpwebserver"
-IMAGEN="httpwebserver"
+. ./docker-puertos.sh
+IMAGEN=$(imagen_del_compose)
 ESPERA_SALUD=90   # segundos que se le dan a la versión nueva para responder
 
 aviso()  { printf '\n\033[33m%s\033[0m\n' "$*"; }
@@ -145,16 +146,46 @@ referencia_anterior() {
     fi
 }
 
-# La versión vive en app.py (`__version__`), que es lo que devuelve también
-# /api/health: así la etiqueta de la imagen y lo que responde el contenedor no
-# pueden desincronizarse.
-version_del_codigo() {
-    sed -n 's/^__version__ = "\(.*\)"/\1/p' app.py | head -n 1
+# En el paquete de una release no hay repositorio: en vez del `git pull` se
+# descarga el .tar.gz de la última release y se ponen sus ficheros encima. .env
+# no viene en él, así que no se toca.
+descargar_paquete() {
+    if ! command -v curl >/dev/null 2>&1; then
+        error "Hace falta curl para descargar la versión nueva."
+        exit 1
+    fi
+    repo="https://github.com/${IMAGEN#ghcr.io/}"
+    # /releases/latest redirige a /releases/tag/vX.Y.Z.
+    ultima=$(curl -fsSL --max-time 60 -o /dev/null -w '%{url_effective}' "$repo/releases/latest") || ultima=""
+    ultima=${ultima##*/tag/v}
+    case "$ultima" in
+        ''|*[!0-9.]*) error "No se pudo averiguar la última versión en $repo/releases"; exit 1 ;;
+    esac
+    if [ "$ultima" = "$VERSION_ANTERIOR" ]; then
+        return 0
+    fi
+    rm -rf .descarga
+    mkdir .descarga
+    curl -fsSL --max-time 300 -o .descarga/paquete.tar.gz \
+        "$repo/releases/download/v$ultima/httpwebserver-docker-$ultima.tar.gz"
+    tar -xzf .descarga/paquete.tar.gz -C .descarga
+    if [ "$(cat .descarga/httpwebserver-docker/VERSION 2>/dev/null)" != "$ultima" ]; then
+        error "El paquete descargado no es de la $ultima. No se ha cambiado nada."
+        exit 1
+    fi
+    # La imagen antes que los ficheros: si no se puede bajar, todo queda como
+    # estaba.
+    docker pull "$IMAGEN:$ultima"
+    mkdir -p backups
+    cp config.ini "backups/config.ini-$VERSION_ANTERIOR"
+    # mv y no cp: renombrar deja intacto el fichero que esté leyendo otro
+    # proceso (el vigilante que ha lanzado esto).
+    (cd .descarga/httpwebserver-docker && find . -type f) | while IFS= read -r f; do
+        mkdir -p "$(dirname "$f")"
+        mv -f ".descarga/httpwebserver-docker/$f" "$f"
+    done
+    rm -rf .descarga
 }
-
-# La regla de qué puerto manda (.env, panel, config.ini) vive en un solo
-# sitio, compartido con docker-up.sh. Se carga después del pull (paso 5), del
-# fichero ya actualizado.
 
 # La sonda va al puerto HTTP de Caddy, que sirve SIEMPRE en claro: comprueba
 # el camino completo, proxy y aplicación, sin depender de si el HTTPS está
@@ -182,6 +213,10 @@ comprobar_salud() {
 paso "Comprobando el estado local"
 fase comprobando
 
+# Lo que se comprueba con git no aplica al paquete.
+CON_GIT=1
+if [ "$SIN_PULL" -eq 1 ] || es_paquete; then CON_GIT=0; fi
+
 if ! command -v docker >/dev/null 2>&1; then
     error "docker no está instalado o no está en el PATH."
     exit 1
@@ -194,7 +229,7 @@ fi
 # `config.ini` se distribuye con el código, así que editarlo en el servidor
 # choca con cada actualización. El puerto tiene su variable de entorno, y ese es
 # el canal que sobrevive a los pulls.
-if [ "$SIN_PULL" -eq 0 ] && ! git_sin_modos diff --quiet -- config.ini 2>/dev/null; then
+if [ "$CON_GIT" -eq 1 ] && ! git_sin_modos diff --quiet -- config.ini 2>/dev/null; then
     error "config.ini tiene cambios locales y el pull chocaría con ellos."
     cat <<'FIN'
 
@@ -212,7 +247,7 @@ fi
 
 # Cualquier otro cambio local hace fallar el pull a mitad. Mejor pararse aquí,
 # con el servicio antiguo todavía intacto, que a medio camino.
-if [ "$SIN_PULL" -eq 0 ] && ! git_sin_modos diff --quiet 2>/dev/null; then
+if [ "$CON_GIT" -eq 1 ] && ! git_sin_modos diff --quiet 2>/dev/null; then
     error "Hay cambios locales sin confirmar en el repositorio:"
     git_sin_modos --no-pager diff --stat >&2
     echo >&2
@@ -313,14 +348,18 @@ fi
 if [ "$SIN_PULL" -eq 0 ]; then
     paso "Descargando la versión nueva"
     fase descargando
-    git_sin_modos pull --ff-only
+    if es_paquete; then
+        descargar_paquete
+    else
+        git_sin_modos pull --ff-only
+    fi
 fi
 
 VERSION_NUEVA=$(version_del_codigo)
 [ -n "$VERSION_NUEVA" ] || VERSION_NUEVA="desconocida"
 
 if [ "$VERSION_NUEVA" = "$VERSION_ANTERIOR" ]; then
-    aviso "Ya estabas en la $VERSION_NUEVA. Se reconstruye igualmente."
+    aviso "Ya estabas en la $VERSION_NUEVA. Se vuelve a levantar igualmente."
 else
     echo "Actualizando: $VERSION_ANTERIOR → $VERSION_NUEVA"
     if [ -f CHANGELOG.md ]; then
@@ -352,11 +391,11 @@ export HOST_LAN_IPS
 # idempotente: si ya existe, no hace nada.
 docker volume create httpWebServer >/dev/null
 
-paso "Construyendo la imagen ${IMAGEN}:${VERSION_NUEVA}"
+paso "Preparando la imagen ${IMAGEN}:${VERSION_NUEVA}"
 fase construyendo "$VERSION_NUEVA"
-docker compose build
-
+# Otra vez, por si la actualización ha traído un docker-puertos.sh nuevo.
 . ./docker-puertos.sh
+preparar_imagen "$IMAGEN" "$VERSION_NUEVA"
 resolver_puertos "${IMAGEN}:${VERSION_NUEVA}"
 echo "Puertos: HTTP ${PORT}, HTTPS ${HTTPS_PORT}."
 
@@ -417,9 +456,18 @@ if [ "$VERSION_ANTERIOR" != "desconocida" ] \
    && docker image inspect "${IMAGEN}:${VERSION_ANTERIOR}" >/dev/null 2>&1; then
     paso "Levantando de nuevo la $VERSION_ANTERIOR"
     APP_VERSION="$VERSION_ANTERIOR" docker compose up -d --no-build
-    aviso "Se ha vuelto a la $VERSION_ANTERIOR. El código del repositorio SÍ está actualizado:
+    if es_paquete; then
+        # Para que el siguiente ./docker-up.sh no levante la que ha fallado.
+        echo "$VERSION_ANTERIOR" > VERSION
+        aviso "Se ha vuelto a la $VERSION_ANTERIOR."
+    else
+        aviso "Se ha vuelto a la $VERSION_ANTERIOR. El código del repositorio SÍ está actualizado:
 para dejarlo también como estaba:  git checkout $(referencia_anterior)
 y para volver luego a la última versión:  git checkout main"
+    fi
+elif es_paquete; then
+    error "La imagen de la $VERSION_ANTERIOR no está en este servidor. Para volver a ella:
+  APP_VERSION=$VERSION_ANTERIOR ./docker-up.sh"
 else
     error "No hay imagen etiquetada de la $VERSION_ANTERIOR; no se puede volver sola.
 Para reconstruir la anterior:  git checkout $(referencia_anterior) && ./docker-update.sh --sin-pull"

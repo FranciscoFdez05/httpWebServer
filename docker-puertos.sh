@@ -15,6 +15,37 @@
 #
 # Shell puro, sin python en el host, como el resto de los scripts.
 
+# Con VERSION y sin app.py esto es el paquete de una release: la imagen se
+# descarga de ghcr.io en vez de construirse (ver tools/paquete/).
+es_paquete() {
+    [ -f VERSION ] && [ ! -f app.py ]
+}
+
+# La versión vive en app.py (`__version__`), que es lo que devuelve también
+# /api/health; en el paquete, en VERSION.
+version_del_codigo() {
+    if es_paquete; then
+        head -n 1 VERSION
+    else
+        sed -n 's/^__version__ = "\(.*\)"/\1/p' app.py | head -n 1
+    fi
+}
+
+# Nombre de la imagen de la app, sin etiqueta, tal como está en el compose.
+imagen_del_compose() {
+    sed -n 's/^ *image: "\(.*\):\${APP_VERSION.*/\1/p' docker-compose.yml | head -n 1
+}
+
+# Deja lista la imagen $1:$2: la construye o, en el paquete, la descarga si no
+# está ya.
+preparar_imagen() {
+    if ! es_paquete; then
+        docker compose build
+    elif ! docker image inspect "$1:$2" >/dev/null 2>&1; then
+        docker pull "$1:$2"
+    fi
+}
+
 PUERTO_HTTP_FABRICA=7080
 PUERTO_HTTPS_FABRICA=7443
 

@@ -42,7 +42,11 @@ fi
 # Etiqueta de la imagen. Sin esto cada build dejaría la imagen anterior sin
 # nombre, y docker-update.sh no tendría ninguna versión a la que volver si la
 # nueva no llega a arrancar.
-APP_VERSION=$(sed -n 's/^__version__ = "\(.*\)"/\1/p' app.py | head -n 1)
+#
+# En el paquete se puede pedir otra versión: APP_VERSION=2.3.1 ./docker-up.sh
+if ! es_paquete || [ -z "${APP_VERSION:-}" ]; then
+    APP_VERSION=$(version_del_codigo)
+fi
 [ -n "$APP_VERSION" ] || APP_VERSION="dev"
 export APP_VERSION
 
@@ -67,8 +71,9 @@ docker volume create httpWebServer >/dev/null
 # Primero la imagen y después los puertos: lo elegido en el panel vive en el
 # volumen de datos y se lee con la propia imagen de la app (ver
 # docker-puertos.sh), así que tiene que existir antes.
-docker compose build
-resolver_puertos "httpwebserver:$APP_VERSION"
+IMAGEN=$(imagen_del_compose)
+preparar_imagen "$IMAGEN" "$APP_VERSION"
+resolver_puertos "$IMAGEN:$APP_VERSION"
 
 docker compose up -d "$@"
 

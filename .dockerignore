@@ -1,5 +1,15 @@
 .git
 .github
+.claude/
+.env
+.env.*
+*.key
+*.pem
+*.db
+*.db-*
+master_key
+secret_key
+dist/
 .gitignore
 .gitattributes
 __pycache__/

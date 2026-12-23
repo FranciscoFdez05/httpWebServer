@@ -8,3 +8,4 @@ backups/
 venv/
 .claude/agent-memory*/
 logs/
+dist/
