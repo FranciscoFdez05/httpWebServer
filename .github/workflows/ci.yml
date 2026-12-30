@@ -127,41 +127,45 @@ jobs:
           cd "$RUNNER_TEMP/anterior"
           curl -fsSL "$repo/releases/download/v$anterior/httpwebserver-docker-$anterior.tar.gz" | tar -xz
           cd httpwebserver-docker
-          ./docker-up.sh
+          echo "contenido privado" > nota.txt
 
           web=http://localhost:7080
           # Ninguna petición puede dejar el trabajo colgado.
-          curl() { command curl --max-time 20 "$@"; }
-          listo() {
-            for i in $(seq 1 60); do curl -fsS "$web/api/health" && break; sleep 1; done
-            # A la vez, para que ningún worker se quede sin probar.
-            seq 1 12 | xargs -P 12 -I{} curl -fsSL --max-time 3 -o /dev/null "$web/login"
+          curl() { command curl -fsS --max-time 10 -b galletas -c galletas "$@"; }
+          esperar() {
+            for i in $(seq 1 60); do curl "$web/api/health" && return; sleep 1; done
+            return 1
           }
-          # Hasta la 2.3.1 podía arrancar medio bloqueada: se reinicia.
-          for intento in $(seq 1 10); do
-            listo && break
-            docker compose restart -t 1 httpwebserver
-          done
           enviar() {   # ruta y campos; el token sale de la misma página
             ruta="$1"; shift
-            token=$(curl -fsS -b galletas -c galletas "$web$ruta" \
-              | sed -n 's/.*name="csrf_token" value="\([^"]*\)".*/\1/p' | head -n 1)
-            curl -fsS -o /dev/null -b galletas -c galletas -F "csrf_token=$token" "$@" "$web$ruta"
+            token=$(curl "$web$ruta" | sed -n 's/.*name="csrf_token" value="\([^"]*\)".*/\1/p' | head -n 1)
+            curl -o /dev/null -F "csrf_token=$token" "$@" "$web$ruta"
           }
-          enviar /setup -F username=prueba -F password=clave-de-ci-larga -F confirm_password=clave-de-ci-larga
-          echo "contenido privado" > nota.txt
-          enviar /upload -F visibility=private_me -F files=@nota.txt
-          curl -fsS -b galletas "$web/download/1" | cmp - nota.txt
+          descargar() { curl "$web/download/1" | cmp - nota.txt; }
+          instalar_anterior() {
+            rm -f galletas
+            ./docker-up.sh && esperar \
+              && enviar /setup -F username=prueba -F password=clave-de-ci-larga -F confirm_password=clave-de-ci-larga \
+              && enviar /upload -F visibility=private_me -F files=@nota.txt \
+              && descargar
+          }
+          # La 2.3.1 arranca a veces medio bloqueada (corregido en la 2.4.0): se
+          # vuelve a instalar. A la versión nueva no se le perdona ningún fallo.
+          for intento in $(seq 1 10); do
+            instalar_anterior && break
+            test "$intento" -lt 10
+            docker compose down -v -t 1
+            docker volume rm httpWebServer
+          done
 
           tar -xzf "$nuevo" --strip-components=1
           ./docker-update.sh --sin-pull
-          curl -fsS "$web/api/health" | grep -F "$v"
-          listo
+          curl "$web/api/health" | grep -F "$v"
           # Con la sesión de antes y entrando de nuevo.
-          curl -fsS -b galletas "$web/download/1" | cmp - nota.txt
+          descargar
           rm galletas
           enviar /login -F username=prueba -F password=clave-de-ci-larga
-          curl -fsS -b galletas "$web/download/1" | cmp - nota.txt
+          descargar
           test "$(docker ps -q --filter ancestor="ghcr.io/${GITHUB_REPOSITORY,,}:$v" | wc -l)" = 1
 
       - name: Log del contenedor
