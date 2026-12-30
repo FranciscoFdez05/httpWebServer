@@ -130,7 +130,17 @@ jobs:
           ./docker-up.sh
 
           web=http://localhost:7080
-          for i in $(seq 1 60); do curl -fsS "$web/api/health" && break; sleep 1; done
+          # Ninguna petición puede dejar el trabajo colgado.
+          curl() { command curl --max-time 20 "$@"; }
+          listo() {
+            for i in $(seq 1 60); do curl -fsS "$web/api/health" && break; sleep 1; done
+            for i in $(seq 1 10); do curl -fsS -L --max-time 3 -o /dev/null "$web/login" || return 1; done
+          }
+          # Hasta la 2.3.1 podía arrancar medio bloqueada: se reinicia.
+          for intento in $(seq 1 10); do
+            listo && break
+            docker compose restart -t 1 httpwebserver
+          done
           enviar() {   # ruta y campos; el token sale de la misma página
             ruta="$1"; shift
             token=$(curl -fsS -b galletas -c galletas "$web$ruta" \
@@ -145,6 +155,7 @@ jobs:
           tar -xzf "$nuevo" --strip-components=1
           ./docker-update.sh --sin-pull
           curl -fsS "$web/api/health" | grep -F "$v"
+          listo
           # Con la sesión de antes y entrando de nuevo.
           curl -fsS -b galletas "$web/download/1" | cmp - nota.txt
           rm galletas

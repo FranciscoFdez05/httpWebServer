@@ -21,7 +21,7 @@ RUN { \
             done; \
     } > THIRD-PARTY-NOTICES.txt
 
-COPY app.py accesos.py actualizacion.py ajustes.py carpetas.py cifrado.py copias.py doblefactor.py empaquetado.py enlaces.py estado.py gestion.py mantenimiento.py metadatos.py novedades.py papelera.py qr.py subidas.py tls.py healthcheck.py config.ini ./
+COPY app.py accesos.py actualizacion.py ajustes.py carpetas.py cifrado.py copias.py doblefactor.py empaquetado.py enlaces.py estado.py gestion.py mantenimiento.py metadatos.py novedades.py papelera.py qr.py subidas.py tls.py healthcheck.py gunicorn.conf.py config.ini ./
 COPY templates/ templates/
 COPY static/ static/
 COPY docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh

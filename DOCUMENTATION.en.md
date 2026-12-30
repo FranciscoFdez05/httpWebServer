@@ -65,6 +65,7 @@ Without Docker, `python app.py` uses waitress with 16 threads, maintenance runs 
 | `subidas.py` | Chunked uploads |
 | `tls.py` | HTTPS: Caddy, certificates, ports and diagnostics |
 | `config.ini` | Factory defaults |
+| `gunicorn.conf.py` | What Gunicorn does on startup in Docker |
 | `templates/`, `static/` | Pages, styles and JavaScript |
 | `docker-*.sh`, `Dockerfile`, `docker-compose.yml`, `Caddyfile` | Deployment |
 | `tools/actualizador/` | Host watcher |

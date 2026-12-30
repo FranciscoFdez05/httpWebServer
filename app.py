@@ -4027,11 +4027,12 @@ log.info("Datos en %s (base de datos: %s)", DATA_DIR, DB_PATH)
 # está usando la misma clave maestra, sin escribir la clave en el registro.
 log.info("Cifrado de archivos privados activo (huella de la clave: %s)",
          cifrado.huellaClave(CLAVE_MAESTRA))
-# Reaplica en Caddy el HTTPS guardado (solo con Docker); en un hilo para no
-# retrasar el arranque ni depender de que el proxy ya esté escuchando.
-TLS.convergerEnSegundoPlano()
 
 if __name__ == "__main__":
+    # Reaplica en Caddy el HTTPS guardado; en un hilo para no retrasar el
+    # arranque ni depender de que el proxy ya esté escuchando. En Docker lo
+    # lanza gunicorn.conf.py: aquí arriba no puede ir (ver ese fichero).
+    TLS.convergerEnSegundoPlano()
     # El servidor de desarrollo de Flask es de un solo hilo y limita el
     # rendimiento en subidas grandes por LAN. waitress maneja varias
     # conexiones en paralelo con hilos, sin capar el ancho de banda.

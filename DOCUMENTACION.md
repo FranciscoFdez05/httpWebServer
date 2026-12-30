@@ -63,6 +63,7 @@ Sin Docker, `python app.py` usa waitress con 16 hilos, el mantenimiento corre en
 | `subidas.py` | Subidas por trozos |
 | `tls.py` | HTTPS: Caddy, certificados, puertos y diagnóstico |
 | `config.ini` | Valores de fábrica |
+| `gunicorn.conf.py` | Lo que hace Gunicorn al arrancar en Docker |
 | `templates/`, `static/` | Páginas, estilos y JavaScript |
 | `docker-*.sh`, `Dockerfile`, `docker-compose.yml`, `Caddyfile` | Despliegue |
 | `tools/actualizador/` | Vigilante del host |

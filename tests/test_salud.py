@@ -177,6 +177,19 @@ def test_gunicorn_atiende_con_hilos():
     assert "python mantenimiento.py" in arranque
 
 
+def test_importar_la_aplicacion_no_lanza_hilos(crear_app):
+    """gunicorn --preload importa app.py antes del fork: un worker creado con un
+    hilo en marcha hereda sus cerrojos cogidos y se cuelga."""
+    import threading
+    antes = set(threading.enumerate())
+    crear_app(CADDY_ADMIN_URL="http://127.0.0.1:1")
+    assert set(threading.enumerate()) <= antes
+
+    raiz = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    with open(os.path.join(raiz, "Dockerfile"), encoding="utf-8") as f:
+        assert "gunicorn.conf.py" in f.read()
+
+
 def test_el_limite_de_subida_no_se_mezcla_entre_peticiones(crear_app):
     """Con hilos se atienden a la vez una petición de la LAN y otra de fuera."""
     modulo = crear_app(MAX_UPLOAD_MB=1)

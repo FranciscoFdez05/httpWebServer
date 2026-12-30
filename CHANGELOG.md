@@ -35,6 +35,8 @@ que el primer bloque `## [...]` de este fichero es lo que verá quien despliegue
 - *Mi cuenta* permite cerrar la sesión en los demás aparatos.
 
 ### Corregido
+- **A veces la web arrancaba medio bloqueada** en Docker: parte de las peticiones
+  se quedaban esperando para siempre hasta reiniciar el contenedor.
 - **Dos transferencias largas dejaban la web sin responder** en Docker hasta que
   terminaban. Ahora se atienden a la vez.
 - **Cambiar la contraseña no cerraba las sesiones abiertas** en otros aparatos.
