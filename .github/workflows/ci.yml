@@ -134,7 +134,8 @@ jobs:
           curl() { command curl --max-time 20 "$@"; }
           listo() {
             for i in $(seq 1 60); do curl -fsS "$web/api/health" && break; sleep 1; done
-            for i in $(seq 1 10); do curl -fsS -L --max-time 3 -o /dev/null "$web/login" || return 1; done
+            # A la vez, para que ningún worker se quede sin probar.
+            seq 1 12 | xargs -P 12 -I{} curl -fsSL --max-time 3 -o /dev/null "$web/login"
           }
           # Hasta la 2.3.1 podía arrancar medio bloqueada: se reinicia.
           for intento in $(seq 1 10); do
