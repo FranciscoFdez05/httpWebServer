@@ -1,0 +1,31 @@
+name: Imagen latest
+
+# Al publicar una release: :latest pasa a apuntar a la imagen de esa versión.
+# Va aparte de release.yml para que un borrador no cambie lo que descarga nadie.
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+jobs:
+  latest:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Mover latest
+        env:
+          TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ github.token }}
+          ETIQUETA: ${{ github.event.release.tag_name }}
+        run: |
+          ultima=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)
+          if [ "$ultima" != "$ETIQUETA" ]; then
+            echo "La última release es $ultima: latest no se mueve a $ETIQUETA."; exit 0
+          fi
+          imagen="ghcr.io/${GITHUB_REPOSITORY,,}"
+          echo "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker buildx imagetools create -t "$imagen:latest" "$imagen:${ETIQUETA#v}"

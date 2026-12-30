@@ -166,9 +166,10 @@ def test_el_barrido_de_arranque_borra_los_temporales_viejos(modulo):
 
 # ── Borrado ───────────────────────────────────────────────────────────────────
 
-def test_borrar_usuario_borra_sus_ficheros_del_disco(modulo):
+def test_borrar_usuario_sin_papelera_borra_sus_ficheros_del_disco(modulo, monkeypatch):
     """El ON DELETE CASCADE se lleva las filas, pero no los ficheros: sin este
     borrado explícito se quedaban en /data/uploads para siempre."""
+    monkeypatch.setenv("TRASH_DAYS", "0")
     crear_usuario(modulo, "jefe", "contrasena-larga", admin=True)
     id_ana = crear_usuario(modulo, "ana", "contrasena-larga")
 
@@ -212,7 +213,8 @@ def test_no_se_puede_borrar_a_un_administrador(modulo):
     assert sigue is not None
 
 
-def test_borrar_archivo_lo_quita_del_disco(modulo):
+def test_borrar_archivo_sin_papelera_lo_quita_del_disco(modulo, monkeypatch):
+    monkeypatch.setenv("TRASH_DAYS", "0")
     crear_usuario(modulo, "jefe", "contrasena-larga", admin=True)
     cliente = modulo.app.test_client()
     entrar(cliente, "jefe", "contrasena-larga")

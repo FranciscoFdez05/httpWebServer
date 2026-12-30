@@ -35,6 +35,7 @@ archivos cifrados ilegibles.
 
 from __future__ import annotations
 
+import base64
 import hmac
 import logging
 import os
@@ -144,6 +145,46 @@ def cargarClaveMaestra(dataDir: str, desdeEntorno: str | None) -> bytes:
         ruta,
     )
     return nueva
+
+
+def leerClaveMaestra(dataDir: str, desdeEntorno: str | None) -> bytes | None:
+    """La clave maestra que ya exista, sin generar ninguna.
+
+    Para las herramientas que trabajan con la aplicación parada: crear una clave
+    ahí dejaría una que no descifra nada.
+
+    Raises:
+        ClaveMaestraInvalida: Si la que hay no es válida.
+    """
+    if desdeEntorno:
+        return _decodificarClave(desdeEntorno, "MASTER_KEY")
+    return _leerFicheroClave(os.path.join(dataDir, NOMBRE_FICHERO_CLAVE))
+
+
+def cifrarTexto(texto: str, claveMaestra: bytes, contexto: bytes) -> str:
+    """Cifra un texto corto para guardarlo en la base de datos.
+
+    Args:
+        contexto: Para qué y de quién es. Descifrar exige el mismo, así que un
+            valor copiado a otra fila no se puede usar.
+    """
+    nonce = secrets.token_bytes(BYTES_NONCE)
+    cifradoConEtiqueta = AESGCM(claveMaestra).encrypt(nonce, texto.encode("utf-8"), contexto)
+    return base64.b64encode(nonce + cifradoConEtiqueta).decode("ascii")
+
+
+def descifrarTexto(guardado: str, claveMaestra: bytes, contexto: bytes) -> str:
+    """Inversa de `cifrarTexto`.
+
+    Raises:
+        ErrorCifrado: Si se cifró con otra clave o contexto, o está dañado.
+    """
+    try:
+        crudo = base64.b64decode(guardado, validate=True)
+        return AESGCM(claveMaestra).decrypt(
+            crudo[:BYTES_NONCE], crudo[BYTES_NONCE:], contexto).decode("utf-8")
+    except (InvalidTag, ValueError):
+        raise ErrorCifrado("No se puede descifrar: la clave maestra ha cambiado.") from None
 
 
 def _leerFicheroClave(ruta: str) -> bytes | None:

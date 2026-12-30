@@ -127,9 +127,43 @@ DEFINICIONES = {
                  "funcionar al momento; al volver a activarlo, los que no "
                  "hayan caducado vuelven a valer.",
     },
+    "trash_days": {
+        "seccion": "server",
+        "env": "TRASH_DAYS",
+        "defecto": 30,
+        "grupo": "Papelera",
+        "etiqueta": "Días que se guarda lo eliminado",
+        "ayuda": "Pasado ese tiempo se borra del disco. Mientras tanto sigue "
+                 "ocupando sitio y cuenta para la cuota. 0 = sin papelera: "
+                 "eliminar borra al momento.",
+        "minimo": 0,
+        "maximo": 3650,
+    },
+    "backup_every_hours": {
+        "seccion": "backup",
+        "env": "BACKUP_EVERY_HOURS",
+        "defecto": 0,
+        "grupo": "Copias de seguridad",
+        "etiqueta": "Hacer una copia cada (horas)",
+        "ayuda": "0 = sin copias automáticas; 24 = una al día. Mejor en otro "
+                 "disco: dónde se guardan se elige con BACKUP_HOST_DIR en .env.",
+        "minimo": 0,
+        "maximo": 8760,
+    },
+    "backup_keep": {
+        "seccion": "backup",
+        "env": "BACKUP_KEEP",
+        "defecto": 7,
+        "grupo": "Copias de seguridad",
+        "etiqueta": "Copias que se conservan",
+        "ayuda": "Al terminar una nueva se borran las más antiguas. Lo que no "
+                 "cambia entre copias solo ocupa una vez.",
+        "minimo": 1,
+        "maximo": 365,
+    },
 }
 
-GRUPOS = ("Subidas", "Seguridad", "Enlaces QR")
+GRUPOS = ("Subidas", "Papelera", "Copias de seguridad", "Seguridad", "Enlaces QR")
 
 # Caché por ruta: {ruta: (mtime_ns, datos)}. Evita releer y parsear el JSON en
 # cada petición sin dejar de ver los cambios de otro worker.

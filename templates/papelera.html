@@ -1,0 +1,61 @@
+{% extends "base.html" %}
+{% block title %}Papelera{% endblock %}
+{% block container_class %}container-wide{% endblock %}
+{% block content %}
+  <div class="page-head">
+    <p class="page-sub">
+      <a href="{{ url_for('index') }}">Archivos</a> / <strong>Papelera</strong> ·
+      {{ files | length }} archivo{{ '' if files | length == 1 else 's' }}
+    </p>
+    {% if files %}
+      <form method="post" action="{{ url_for('vaciarPapelera') }}"
+            data-confirm="¿Borrar definitivamente {{ files | length }} archivo(s){% if current_user.is_admin %} de todos los usuarios{% endif %}? No se puede deshacer.">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <button type="submit" class="btn btn-danger">Vaciar papelera</button>
+      </form>
+    {% endif %}
+  </div>
+  <p class="hint">
+    {% if dias_papelera %}
+      Lo eliminado se guarda {{ dias_papelera }} días y después se borra solo. Mientras tanto
+      sigue ocupando sitio y cuenta para la cuota.
+    {% else %}
+      La papelera está desactivada: lo que quede aquí se borrará en la próxima limpieza.
+    {% endif %}
+  </p>
+  {% if files %}
+    <div class="table-wrap">
+      <table class="file-table">
+        <thead>
+          <tr><th>Nombre</th><th>Subido por</th><th>Tamaño</th><th>Eliminado</th><th>Se borra</th><th></th></tr>
+        </thead>
+        <tbody>
+          {% for f in files %}
+            <tr>
+              <td class="col-name"><span class="file-name">{{ f.original_name }}</span></td>
+              <td>{{ f.uploader_name }}{% if f.uploader_id is none %} (cuenta borrada){% endif %}</td>
+              <td>{{ human_size(f.size_bytes) }}</td>
+              <td><time datetime="{{ f.deleted_at }}" data-hora-local>{{ f.deleted_at[:16].replace('T', ' ') }} UTC</time> por {{ f.deleted_by }}</td>
+              <td><time datetime="{{ f.caduca }}" data-hora-local>{{ f.caduca[:16].replace('T', ' ') }} UTC</time></td>
+              <td class="actions">
+                <div class="actions-inner">
+                  <form method="post" action="{{ url_for('restaurarFichero', file_id=f.id) }}">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                    <button type="submit" class="btn btn-small">Restaurar</button>
+                  </form>
+                  <form method="post" action="{{ url_for('borrarDePapelera', file_id=f.id) }}"
+                        data-confirm="¿Borrar definitivamente este archivo? No se puede deshacer.">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                    <button type="submit" class="btn btn-small btn-danger">Borrar</button>
+                  </form>
+                </div>
+              </td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  {% else %}
+    <p>La papelera está vacía.</p>
+  {% endif %}
+{% endblock %}

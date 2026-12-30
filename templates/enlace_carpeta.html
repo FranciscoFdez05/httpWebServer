@@ -1,0 +1,52 @@
+{% extends "base.html" %}
+{% block title %}{{ enlace.folder_name }}{% endblock %}
+{% block content %}
+  <div class="page-centered">
+    {% if enlace.kind == 'subida' %}
+      <h1>Enviar archivos</h1>
+      <form method="post" action="{{ url_for('enlaceCarpetaSubir', token=token) }}" enctype="multipart/form-data"
+            class="form-box form-box-wide" id="enlace-subida-form">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <p class="hint">Llegarán a la carpeta «{{ enlace.folder_name }}» de forma privada. Válido hasta
+          <time datetime="{{ enlace.expires_at }}" data-hora-local>{{ enlace.expires_at[:16].replace('T', ' ') }} UTC</time>{% if enlace.max_uses %} · {{ enlace.max_uses - enlace.uses }} archivo(s) más{% endif %}.</p>
+        <label>Archivos
+          <input type="file" name="files" id="file-input" multiple required>
+        </label>
+        <ul id="file-list" class="file-list"></ul>
+        <button type="submit" class="btn" id="upload-btn">Enviar</button>
+  <div id="upload-progress" class="upload-progress hidden">
+        <div class="upload-progress-bar-track">
+          <div class="upload-progress-bar-fill" id="upload-progress-fill"></div>
+        </div>
+        <div class="upload-progress-stats">
+          <span id="upload-progress-pct">0%</span>
+          <span id="upload-progress-speed"></span>
+          <span id="upload-progress-eta"></span>
+        </div>
+      </div>
+      </form>
+    {% else %}
+      <h1>{{ enlace.folder_name }}</h1>
+      <section class="form-box form-box-wide enlace-publico">
+        <p class="hint">{{ archivos | length }} archivo(s) · {{ human_size(archivos | sum(attribute='size_bytes')) }} ·
+          enlace válido hasta <time datetime="{{ enlace.expires_at }}" data-hora-local>{{ enlace.expires_at[:16].replace('T', ' ') }} UTC</time></p>
+        {% if archivos %}
+          <div class="enlace-acciones">
+            <a class="btn" href="{{ url_for('enlaceCarpetaZip', token=token) }}">Descargar todo (ZIP)</a>
+          </div>
+          <ul class="file-list">
+            {% for f in archivos %}
+              <li><span>{{ f.original_name }} ({{ human_size(f.size_bytes) }})</span>
+                {% if enlace.max_uses is none %}
+                  <a href="{{ url_for('enlaceCarpetaArchivo', token=token, file_id=f.id) }}">Descargar</a>
+                {% endif %}
+              </li>
+            {% endfor %}
+          </ul>
+        {% else %}
+          <p>La carpeta está vacía.</p>
+        {% endif %}
+      </section>
+    {% endif %}
+  </div>
+{% endblock %}

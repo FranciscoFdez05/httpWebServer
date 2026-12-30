@@ -1,6 +1,7 @@
 import configparser
 import io
 import ipaddress
+import json
 import logging
 import math
 import mimetypes
@@ -12,10 +13,12 @@ import socket
 import sqlite3
 import sys
 import tempfile
+import threading
 import time
 import urllib.request
 import uuid
 from collections import Counter
+from collections.abc import Iterator
 from contextlib import ExitStack, contextmanager
 from datetime import datetime, timedelta, timezone
 from urllib.parse import urlsplit
@@ -42,19 +45,25 @@ import actualizacion
 import ajustes
 import carpetas
 import cifrado
+import copias
+import doblefactor
+import empaquetado
 import enlaces
 import estado
 import gestion
+import mantenimiento
 import metadatos
 import novedades
+import papelera
 import qr
+import subidas
 import tls
 
 # Versión del código. Es la única fuente: docker-update.sh la lee de aquí
 # para etiquetar la imagen que construye (porfolio de imágenes etiquetadas =
 # poder volver atrás en segundos) y /api/health la devuelve para saber qué
 # versión está realmente en marcha, no cuál crees que desplegaste.
-__version__ = "2.3.1"
+__version__ = "2.4.0"
 
 # Explicit allowlist of MIME types that are safe to render inline (never
 # includes text/html, xml, or svg, which could execute script if previewed
@@ -189,6 +198,11 @@ def enlaces_qr_activos() -> bool:
     return ajustes.valor("share_links_enabled", DATA_DIR)
 
 
+def dias_papelera() -> int:
+    """Días que se guarda lo eliminado; 0 = sin papelera."""
+    return ajustes.valor("trash_days", DATA_DIR)
+
+
 # ── Red local ─────────────────────────────────────────────────────────────────
 # Las redes que cuentan como "de casa", escritas una a una a propósito. La
 # alternativa cómoda —ipaddress.is_private— mete dentro cosas que no son una
@@ -253,6 +267,23 @@ PREFIJOS_HUERFANOS = (
 
 
 class PeticionConSubidaDirecta(PeticionBase):
+    @property
+    def max_content_length(self) -> int | None:
+        """Límite del cuerpo de ESTA petición, en bytes; None si no hay.
+
+        Se calcula aquí y no se guarda en app.config porque depende de quién
+        pide: con varios hilos, una petición de la LAN le quitaría el límite a
+        otra de fuera que se atendiera a la vez.
+        """
+        mb = limite_subida_mb()
+        # El límite existe para cuando el servidor está expuesto a internet. Desde
+        # la propia red no hay nada de lo que protegerse —quien está dentro ya
+        # podría llenar el disco de otras formas— y sí algo que perder: cortar a
+        # mitad una subida de varios GB por un tope pensado para otra cosa.
+        if mb <= 0 or (lan_sin_limite() and es_de_la_lan(self.remote_addr)):
+            return None
+        return mb * 1024 * 1024
+
     def _get_file_stream(self, total_content_length, content_type,
                          filename=None, content_length=None):
         if not filename:
@@ -504,18 +535,6 @@ csrf = CSRFProtect(app)
 def make_session_permanent():
     session.permanent = True
     g.request_started_at = time.monotonic()
-    # Se sincroniza aquí y no al arrancar porque el límite se cambia desde la
-    # web: Werkzeug lo consulta al parsear el cuerpo de la petición, que ocurre
-    # después de este gancho, así que cambiarlo ahora ya cuenta para esta misma
-    # subida y para todos los workers por igual.
-    mb = limite_subida_mb()
-    # El límite existe para cuando el servidor está expuesto a internet. Desde
-    # la propia red no hay nada de lo que protegerse —quien está dentro ya
-    # podría llenar el disco de otras formas— y sí algo que perder: cortar a
-    # mitad una subida de varios GB por un tope pensado para otra cosa.
-    if mb > 0 and lan_sin_limite() and es_de_la_lan(request.remote_addr):
-        mb = 0
-    app.config["MAX_CONTENT_LENGTH"] = mb * 1024 * 1024 if mb > 0 else None
 
 
 @app.teardown_request
@@ -607,6 +626,8 @@ def security_headers(response):
 
 @app.errorhandler(413)
 def upload_demasiado_grande(error):
+    if request.path.startswith(RUTA_SUBIDAS):
+        return jsonify(error="El archivo supera el límite de subida del servidor."), 413
     # Sin este manejador, pasarse del límite devuelve la página de error cruda
     # de Werkzeug a mitad de subida y el usuario no llega a saber por qué.
     flash(
@@ -627,6 +648,9 @@ def log_request(response):
     # Igual con la prueba de velocidad: encadena decenas de peticiones en
     # 20 s. Solo se registran las fallidas, que son las que dicen algo.
     if request.path.startswith("/api/velocidad/") and response.status_code < 400:
+        return response
+    # Y con los trozos de una subida: un archivo grande son cientos.
+    if request.method == "PATCH" and response.status_code < 400:
         return response
     started = g.pop("request_started_at", None)
     took_ms = (time.monotonic() - started) * 1000 if started else 0
@@ -712,11 +736,16 @@ def apuntarDescarga(response: Response, row: sqlite3.Row, accion: str) -> None:
         row: Fila de `files`.
         accion: Descarga normal o por enlace.
     """
-    desdeElPrincipio = response.status_code == 200 or (
-        response.status_code == 206 and response.content_range.start == 0
-    )
-    if request.method == "GET" and desdeElPrincipio:
+    if entregaElPrincipio(response):
         apuntarArchivos(accion, [(row["original_name"], row["size_bytes"])])
+
+
+def entregaElPrincipio(response: Response) -> bool:
+    """Si la respuesta lleva el principio del archivo: eso es una descarga."""
+    return request.method == "GET" and (
+        response.status_code == 200
+        or (response.status_code == 206 and response.content_range.start == 0)
+    )
 
 
 def conectar(ruta):
@@ -797,7 +826,6 @@ def init_db():
         """
     )
     db.executescript(accesos.ESQUEMA)
-    db.executescript(enlaces.ESQUEMA)
     existing_columns = {row["name"] for row in db.execute("PRAGMA table_info(files)")}
     added_metadata_columns = False
     if "size_bytes" not in existing_columns:
@@ -815,6 +843,12 @@ def init_db():
     if "modified_at" not in existing_columns:
         db.execute("ALTER TABLE files ADD COLUMN modified_at TEXT")
     carpetas.migrar(db)
+    enlaces.migrar(db)
+    db.executescript(papelera.ESQUEMA)
+    db.executescript(subidas.ESQUEMA)
+    doblefactor.migrar(db)
+    if "session_version" not in {row["name"] for row in db.execute("PRAGMA table_info(users)")}:
+        db.execute("ALTER TABLE users ADD COLUMN session_version INTEGER NOT NULL DEFAULT 0")
     if added_metadata_columns:
         for row in db.execute("SELECT id, original_name, stored_name FROM files"):
             file_path = os.path.join(UPLOAD_DIR, row["stored_name"])
@@ -925,11 +959,7 @@ def espacio_libre_mb():
 
 
 def uso_del_usuario_mb(user_id):
-    fila = get_db().execute(
-        "SELECT COALESCE(SUM(size_bytes), 0) AS total FROM files WHERE uploader_id = ?",
-        (user_id,),
-    ).fetchone()
-    return fila["total"] / (1024 * 1024)
+    return bytesDeUsuario(user_id) / (1024 * 1024)
 
 
 def borrar_de_disco(stored_name):
@@ -1205,13 +1235,38 @@ class User(UserMixin):
         self.username = row["username"]
         self.is_admin = bool(row["is_admin"])
         self.must_change_password = bool(row["must_change_password"])
+        self.session_version = row["session_version"]
+        self.tiene_segundo_factor = bool(row["totp_secret"])
+
+    def get_id(self) -> str:
+        """Lo que se guarda en la cookie: el id y la versión de sesión."""
+        return f"{self.id}.{self.session_version}"
 
 
 @login_manager.user_loader
 def load_user(user_id):
-    db = get_db()
-    row = db.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
-    return User(row) if row else None
+    """Usuario de una cookie, si su versión de sesión sigue siendo la actual."""
+    # Las cookies anteriores a la 2.4.0 llevan solo el id: valen como versión 0,
+    # así que actualizar no cierra la sesión a nadie.
+    identificador, _, version = str(user_id).partition(".")
+    if not identificador.isdigit():
+        return None
+    row = get_db().execute("SELECT * FROM users WHERE id = ?", (int(identificador),)).fetchone()
+    if row is None or str(row["session_version"]) != (version or "0"):
+        return None
+    return User(row)
+
+
+def cerrarSesiones(userId: int) -> None:
+    """Invalida todas las sesiones abiertas de un usuario, SIN confirmar."""
+    get_db().execute(
+        "UPDATE users SET session_version = session_version + 1 WHERE id = ?", (userId,))
+
+
+def reabrirSesion() -> None:
+    """Mantiene dentro a quien acaba de cerrar todas sus sesiones, solo en este aparato."""
+    row = get_db().execute("SELECT * FROM users WHERE id = ?", (current_user.id,)).fetchone()
+    login_user(User(row), remember=True)
 
 
 def visible_files_for_current_user():
@@ -1275,6 +1330,7 @@ def template_helpers():
         url_de_carpeta=urlDeCarpeta,
         exiftool_disponible=EXIFTOOL_DISPONIBLE,
         enlaces_qr_activos=enlaces_qr_activos(),
+        dias_papelera=dias_papelera(),
         min_password_length=longitud_minima_password(),
         # Se pinta en el pie de todas las páginas. Saber a simple vista qué
         # versión está sirviendo evita la duda de si una actualización llegó a
@@ -1398,6 +1454,8 @@ def _paginaArchivos(folderId: int | None, todos: bool = False) -> str:
         archivos_por_carpeta=cuantos,
         carpetas_destino=[c for c in listado if _puedeGestionarCarpeta(c)],
         gestiona_carpeta=actual is not None and _puedeGestionarCarpeta(actual),
+        enlaces_carpeta=len(enlaces.RepositorioEnlacesCarpeta(get_db()).vigentesDeCarpeta(
+            actual["id"], ahora())) if actual is not None and enlaces_qr_activos() else 0,
         max_nombre_carpeta=carpetas.LONGITUD_MAXIMA_NOMBRE,
     )
 
@@ -1518,16 +1576,145 @@ def login():
         db = get_db()
         row = db.execute("SELECT * FROM users WHERE username = ?", (username,)).fetchone()
         if row and check_password_hash(row["password_hash"], password):
-            limpiar_intentos(ip)
-            login_user(User(row), remember=True)
-            if row["must_change_password"]:
-                return redirect(url_for("change_password"))
-            return redirect(url_for("index"))
+            if row["totp_secret"]:
+                # Los intentos fallidos no se limpian todavía: falta el código.
+                session[CLAVE_SEGUNDO_FACTOR] = [row["id"], row["session_version"], int(time.time())]
+                return redirect(url_for("loginSegundoFactor"))
+            return completarLogin(row)
         registrar_intento_fallido(ip, username)
         # El mismo mensaje tanto si el usuario no existe como si la contraseña
         # falla: distinguirlos le diría a un atacante qué nombres son válidos.
         flash("Usuario o contraseña incorrectos.", "error")
     return _pagina_login()
+
+
+# Quien ha acertado la contraseña y le falta el código: [id, versión, instante].
+CLAVE_SEGUNDO_FACTOR = "segundo_factor"
+SEGUNDOS_PARA_EL_CODIGO = 300
+
+
+def completarLogin(row: sqlite3.Row) -> Response:
+    """Abre la sesión, ya con todo comprobado."""
+    limpiar_intentos(ip_cliente())
+    login_user(User(row), remember=True)
+    return redirect(url_for("change_password" if row["must_change_password"] else "index"))
+
+
+@app.route("/login/codigo", methods=["GET", "POST"])
+def loginSegundoFactor() -> Response | str | tuple[str, int]:
+    """Segundo paso del login: el código de la aplicación o uno de recuperación."""
+    pendiente = session.get(CLAVE_SEGUNDO_FACTOR)
+    row = None
+    if pendiente and 0 <= time.time() - pendiente[2] <= SEGUNDOS_PARA_EL_CODIGO:
+        row = get_db().execute(
+            "SELECT * FROM users WHERE id = ? AND session_version = ? AND totp_secret IS NOT NULL",
+            (pendiente[0], pendiente[1])).fetchone()
+    if row is None:
+        session.pop(CLAVE_SEGUNDO_FACTOR, None)
+        return redirect(url_for("login"))
+    if request.method == "GET":
+        return render_template("login_codigo.html")
+
+    db = get_db()
+    factor = doblefactor.SegundoFactor(db, CLAVE_MAESTRA)
+    ip = ip_cliente()
+    if segundos_de_bloqueo(ip) > 0 or factor.bloqueado(
+            row["id"], intentos_maximos_login(), ventana_login_minutos(), ahora()):
+        log.warning("Segundo factor bloqueado para %s desde %s", row["username"], ip)
+        flash("Demasiados intentos fallidos. Vuelve a intentarlo más tarde.", "error")
+        return render_template("login_codigo.html"), 429
+    try:
+        correcto = factor.verificar(row["id"], request.form.get("codigo", ""), time.time())
+    except cifrado.ErrorCifrado as exc:
+        log.error("Segundo factor de %s: %s", row["username"], exc.mensaje)
+        flash("No se puede comprobar el código: la clave maestra del servidor ha cambiado. "
+              "Usa un código de recuperación o avisa al administrador.", "error")
+        return render_template("login_codigo.html")
+    if not correcto:
+        factor.apuntarFallo(row["id"], ahora())
+        registrar_intento_fallido(ip, row["username"])
+        flash("El código no es correcto o ya se ha usado.", "error")
+        return render_template("login_codigo.html")
+    factor.limpiarFallos(row["id"])
+    db.commit()
+    session.pop(CLAVE_SEGUNDO_FACTOR, None)
+    return completarLogin(row)
+
+
+def contrasenaConfirmada() -> bool:
+    """Comprueba la contraseña actual en un cambio delicado de la cuenta.
+
+    Con el mismo límite de intentos que el login: si no, una sesión robada
+    serviría para adivinarla. Deja el aviso preparado si no vale.
+    """
+    ip = ip_cliente()
+    if segundos_de_bloqueo(ip) > 0:
+        flash("Demasiados intentos fallidos. Vuelve a intentarlo más tarde.", "error")
+        return False
+    row = get_db().execute(
+        "SELECT password_hash FROM users WHERE id = ?", (current_user.id,)).fetchone()
+    if check_password_hash(row["password_hash"], request.form.get("current_password", "")):
+        return True
+    registrar_intento_fallido(ip, current_user.username)
+    flash("La contraseña actual no es correcta.", "error")
+    return False
+
+
+@app.route("/cuenta/segundo-factor", methods=["GET", "POST"])
+@login_required
+def segundoFactor() -> Response | str:
+    """Activar o quitar el segundo factor de la propia cuenta."""
+    db = get_db()
+    factor = doblefactor.SegundoFactor(db, CLAVE_MAESTRA)
+    codigos = None
+    if request.method == "POST":
+        accion = request.form.get("accion")
+        if accion == "preparar" and not current_user.tiene_segundo_factor:
+            if contrasenaConfirmada():
+                factor.prepararAlta(current_user.id)
+                db.commit()
+        elif accion == "activar" and not current_user.tiene_segundo_factor:
+            codigos = factor.activar(current_user.id, request.form.get("codigo", ""), time.time())
+            if codigos is None:
+                flash("El código no es correcto. Comprueba que la hora del móvil sea automática.", "error")
+            else:
+                cerrarSesiones(current_user.id)
+                db.commit()
+                reabrirSesion()
+                log.info("Segundo factor activado por %s", current_user.username)
+        elif accion == "desactivar" and contrasenaConfirmada():
+            factor.desactivar(current_user.id)
+            db.commit()
+            log.info("Segundo factor desactivado por %s", current_user.username)
+            flash("Verificación en dos pasos desactivada.", "success")
+        # Los códigos solo existen en esta respuesta: se pintan sin redirigir.
+        if codigos is None:
+            return redirect(url_for("segundoFactor"))
+
+    try:
+        secreto = None if codigos else factor.secretoPendiente(current_user.id)
+    except cifrado.ErrorCifrado:
+        secreto = None      # se preparó con otra clave maestra: se empieza de nuevo
+    alta = None
+    if secreto:
+        alta = {"secreto": secreto,
+                "qr": qr.qrDataUri(doblefactor.uriDeAlta(
+                    secreto, current_user.username, tls.hostSinPuerto(request.host)))}
+    return render_template(
+        "segundo_factor.html", codigos=codigos, alta=alta,
+        restantes=factor.codigosRestantes(current_user.id))
+
+
+@app.route("/cuenta/cerrar-sesiones", methods=["POST"])
+@login_required
+def cerrarOtrasSesiones() -> Response:
+    """Cierra la sesión en todos los aparatos menos en este."""
+    cerrarSesiones(current_user.id)
+    get_db().commit()
+    reabrirSesion()
+    log.info("Sesiones de %s cerradas en los demás aparatos", current_user.username)
+    flash("Sesión cerrada en todos los demás aparatos.", "success")
+    return redirect(url_for("change_password"))
 
 
 @app.route("/logout")
@@ -1560,10 +1747,85 @@ def change_password():
                 "UPDATE users SET password_hash = ?, must_change_password = 0 WHERE id = ?",
                 (generate_password_hash(new_password), current_user.id),
             )
+            # Quien tuviera una sesión robada no puede seguir dentro.
+            cerrarSesiones(current_user.id)
             db.commit()
-            flash("Contraseña actualizada correctamente.", "success")
+            reabrirSesion()
+            flash("Contraseña actualizada. Se ha cerrado la sesión en los demás aparatos.", "success")
             return redirect(url_for("index"))
     return render_template("change_password.html")
+
+
+def darDeAlta(originalName: str, storedName: str, autorId: int, visibility: str,
+              compartidos: list[int], folderId: int | None) -> int:
+    """Convierte un archivo ya guardado en el disco en uno de la lista.
+
+    Es el final común de las tres formas de subir: el formulario, por trozos y
+    por enlace. No confirma la transacción.
+
+    Returns:
+        Tamaño en bytes, en claro.
+
+    Raises:
+        gestion.ErrorGestion: Si no cabe o no se puede cifrar. El archivo ya se
+            ha borrado del disco.
+    """
+    dest_path = os.path.join(UPLOAD_DIR, storedName)
+    size_bytes = os.path.getsize(dest_path)
+    # El tamaño real solo se conoce cuando el fichero ya está escrito (el
+    # navegador no lo anuncia de forma fiable), así que la cuota y la reserva de
+    # disco se comprueban aquí y se deshace lo escrito si se han pasado.
+    # Deshacerlo es lo que evita que un rechazo deje basura ocupando sitio.
+    libre = espacio_libre_mb()
+    reserva = disco_reservado_mb()
+    if libre is not None and libre <= reserva:
+        borrar_de_disco(storedName)
+        raise gestion.ErrorGestion(
+            f"«{originalName}» no cabe: el servidor debe mantener {reserva} MB libres.")
+    cuota = cuota_usuario_mb()
+    if cuota > 0 and uso_del_usuario_mb(autorId) + size_bytes / gestion.MB > cuota:
+        borrar_de_disco(storedName)
+        raise gestion.ErrorGestion(
+            f"«{originalName}» supera la cuota de {cuota} MB. "
+            "Elimina archivos y vacía la papelera antes de subir más.")
+
+    # Se cifra después de las comprobaciones (un rechazo no gasta el trabajo) y
+    # size_bytes sigue siendo el tamaño en claro: es el que ve el usuario y el
+    # que cuenta para su cuota.
+    encrypted = debe_cifrarse(visibility)
+    if encrypted:
+        try:
+            cifrado.cifrarEnSitio(dest_path, CLAVE_MAESTRA)
+        except OSError as exc:
+            log.error("No se pudo cifrar %s: %s", storedName, exc)
+            borrar_de_disco(storedName)
+            raise gestion.ErrorGestion(
+                f"«{originalName}» no se pudo cifrar en el servidor.") from exc
+    db = get_db()
+    # Never trust the client-supplied Content-Type for the stored mime_type:
+    # it drives what gets rendered inline in the browser (see is_previewable),
+    # so it must be derived server-side from the filename instead.
+    fileId = db.execute(
+        "INSERT INTO files (original_name, stored_name, uploader_id, visibility, uploaded_at, size_bytes, mime_type, encrypted, folder_id) "
+        # La subconsulta deja NULL si borraron la carpeta mientras se escribía el
+        # archivo, en vez de fallar por la clave ajena.
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, (SELECT id FROM folders WHERE id = ?))",
+        (originalName, storedName, autorId, visibility, ahora().isoformat(), size_bytes,
+         gestion.mimeDeNombre(originalName), int(encrypted), folderId),
+    ).lastrowid
+    # El SELECT descarta los usuarios que ya no existan: una subida por trozos
+    # puede durar horas.
+    db.executemany(
+        "INSERT OR IGNORE INTO file_shares (file_id, user_id) "
+        "SELECT ?, id FROM users WHERE id = ? AND id != ?",
+        [(fileId, uid, autorId) for uid in compartidos] if visibility == "private" else [],
+    )
+    return size_bytes
+
+
+def nombreEnDisco(originalName: str) -> str:
+    """Nombre único e imposible de adivinar con el que se guarda un archivo."""
+    return f"{uuid.uuid4().hex}_{originalName}"
 
 
 @app.route("/upload", methods=["GET", "POST"])
@@ -1599,7 +1861,9 @@ def upload():
             return redirect(url_for("upload"))
 
         visibility = "public" if visibility_choice == "public" else "private"
-        uploaded_at = ahora().isoformat()
+        compartidos = [
+            int(uid) for uid in selected_users if uid.isdigit()
+        ] if visibility_choice == "private_select" else []
         count = 0
         subidos = []
         interrumpido = None
@@ -1608,72 +1872,20 @@ def upload():
             original_name = secure_filename(uploaded_file.filename)
             if not original_name:
                 continue
-            stored_name = f"{uuid.uuid4().hex}_{original_name}"
+            stored_name = nombreEnDisco(original_name)
             dest_path = os.path.join(UPLOAD_DIR, stored_name)
             guardar_subida(uploaded_file, dest_path)
-            size_bytes = os.path.getsize(dest_path)
-
-            # El tamaño real solo se conoce cuando el fichero ya está escrito
-            # (el navegador no lo anuncia de forma fiable), así que la cuota y
-            # la reserva de disco se comprueban aquí y se deshace lo escrito si
-            # se han pasado. Deshacerlo es lo que evita que un rechazo deje
-            # basura ocupando sitio.
-            libre = espacio_libre_mb()
-            if libre is not None and libre <= reserva:
-                borrar_de_disco(stored_name)
-                interrumpido = (
-                    f"«{original_name}» no cabe: el servidor debe mantener "
-                    f"{reserva} MB libres."
-                )
+            try:
+                size_bytes = darDeAlta(original_name, stored_name, current_user.id,
+                                       visibility, compartidos, folder_id)
+            except gestion.ErrorGestion as error:
+                interrumpido = error.mensaje
                 break
-
-            cuota = cuota_usuario_mb()
-            if cuota > 0:
-                usado = uso_del_usuario_mb(current_user.id) + size_bytes / (1024 * 1024)
-                if usado > cuota:
-                    borrar_de_disco(stored_name)
-                    interrumpido = (
-                        f"«{original_name}» supera tu cuota de {cuota} MB. "
-                        "Borra algún archivo antes de subir más."
-                    )
-                    break
-
-            # Se cifra después de las comprobaciones (un rechazo no gasta el
-            # trabajo) y size_bytes sigue siendo el tamaño en claro: es el que
-            # ve el usuario y el que cuenta para su cuota.
-            encrypted = debe_cifrarse(visibility)
-            if encrypted:
-                try:
-                    cifrado.cifrarEnSitio(dest_path, CLAVE_MAESTRA)
-                except OSError as exc:
-                    log.error("No se pudo cifrar %s: %s", stored_name, exc)
-                    borrar_de_disco(stored_name)
-                    interrumpido = f"«{original_name}» no se pudo cifrar en el servidor."
-                    break
-            # Never trust the client-supplied Content-Type for the stored mime_type:
-            # it drives what gets rendered inline in the browser (see is_previewable),
-            # so it must be derived server-side from the filename instead.
-            mime_type = mimetypes.guess_type(original_name)[0] or "application/octet-stream"
-
-            cur = db.execute(
-                "INSERT INTO files (original_name, stored_name, uploader_id, visibility, uploaded_at, size_bytes, mime_type, encrypted, folder_id) "
-                # La subconsulta deja NULL si borraron la carpeta mientras se
-                # escribía el archivo, en vez de fallar por la clave ajena.
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, (SELECT id FROM folders WHERE id = ?))",
-                (original_name, stored_name, current_user.id, visibility, uploaded_at, size_bytes, mime_type, int(encrypted), folder_id),
-            )
-            file_id = cur.lastrowid
+            # Archivo a archivo: con la transacción abierta, cifrar el siguiente
+            # dejaría a todos los demás sin poder escribir en la base de datos.
+            db.commit()
             count += 1
             subidos.append((original_name, size_bytes))
-
-            if visibility == "private" and visibility_choice == "private_select":
-                for uid in selected_users:
-                    if uid.isdigit() and int(uid) != current_user.id:
-                        db.execute(
-                            "INSERT OR IGNORE INTO file_shares (file_id, user_id) VALUES (?, ?)",
-                            (file_id, int(uid)),
-                        )
-        db.commit()
         apuntarArchivos(accesos.ACCION_SUBIDA, subidos)
         if interrumpido:
             # Lo ya guardado se queda: rehacer una subida entera porque el
@@ -1808,7 +2020,8 @@ def file_permissions(file_id):
         revocados = 0
         if enlaces.seRestringeAcceso(row["visibility"], compartidosAntes,
                                      visibility, compartidosDespues):
-            revocados = enlaces.RepositorioEnlaces(db).revocarDeFichero(file_id)
+            revocados = (enlaces.RepositorioEnlaces(db).revocarDeFichero(file_id)
+                         + enlaces.RepositorioEnlacesCarpeta(db).revocarDescargas(row["folder_id"]))
         db.commit()
         flash("Permisos actualizados correctamente.", "success")
         if revocados:
@@ -1897,7 +2110,17 @@ def _pagina_compartir(row: sqlite3.Row, nuevo: dict | None = None) -> str:
         nuevo=nuevo,
         caducidades=enlaces.ETIQUETAS_CADUCIDAD,
         caducidad_por_defecto=enlaces.CADUCIDAD_POR_DEFECTO,
+        clave_minima=enlaces.LONGITUD_MINIMA_CLAVE,
+        usos_maximos=enlaces.USOS_MAXIMOS,
     )
+
+
+def _enlaceConQr(ruta: str, creado: enlaces.EnlaceCreado) -> dict:
+    """Datos para enseñar un enlace recién creado, con un QR por dirección posible."""
+    return {"expira": creado.expiraEn.isoformat(), "opciones": [
+        {"origen": origen, "url": origen + ruta, "qr": qr.qrDataUri(origen + ruta)}
+        for origen in _origenes_para_qr()
+    ]}
 
 
 @app.route("/share/<int:file_id>", methods=["GET", "POST"])
@@ -1915,20 +2138,19 @@ def compartirFichero(file_id: int) -> str | Response:
 
     try:
         creado = enlaces.RepositorioEnlaces(get_db()).crear(
-            file_id, current_user.id, request.form.get("caducidad", ""), ahora()
+            file_id, current_user.id, request.form.get("caducidad", ""), ahora(),
+            enlaces.leerOpciones(request.form.get("clave", ""), request.form.get("maximo", "")),
         )
+    except enlaces.OpcionNoValida as error:
+        flash(str(error), "error")
+        return redirect(url_for("compartirFichero", file_id=file_id))
     except enlaces.CaducidadNoValida:
         flash("Elige una de las caducidades de la lista.", "error")
         return redirect(url_for("compartirFichero", file_id=file_id))
     log.info("Enlace temporal %s del archivo %s creado por %s; caduca %s",
              creado.id, file_id, current_user.username, creado.expiraEn.isoformat())
 
-    ruta = url_for("enlacePublico", token=creado.token)
-    opciones = [
-        {"origen": origen, "url": origen + ruta, "qr": qr.qrDataUri(origen + ruta)}
-        for origen in _origenes_para_qr()
-    ]
-    return _pagina_compartir(row, {"expira": creado.expiraEn.isoformat(), "opciones": opciones})
+    return _pagina_compartir(row, _enlaceConQr(url_for("enlacePublico", token=creado.token), creado))
 
 
 @app.route("/share/<int:file_id>/revoke/<int:link_id>", methods=["POST"])
@@ -1974,6 +2196,14 @@ def _fila_de_enlace(token: str) -> sqlite3.Row:
     return fila
 
 
+def _filaDescargable(token: str) -> sqlite3.Row:
+    """Como _fila_de_enlace, exigiendo además que se haya escrito su contraseña."""
+    fila = _fila_de_enlace(token)
+    if not _enlaceAbierto("s", fila["link_id"], fila["link_password_hash"]):
+        abort(404)
+    return fila
+
+
 def _enviar_fichero(row: sqlite3.Row, as_attachment: bool,
                     mimetype: str | None = None) -> Response:
     """Respuesta con el contenido del archivo, descifrándolo si hace falta.
@@ -2002,16 +2232,23 @@ def enlacePublico(token: str) -> Response:
     enlaces de las apps de mensajería no se traen el archivo entero.
     """
     fila = _fila_de_enlace(token)
-    respuesta = app.make_response(render_template("enlace.html", file=fila, token=token))
-    respuesta.headers["X-Robots-Tag"] = "noindex, nofollow"
-    return respuesta
+    if not _enlaceAbierto("s", fila["link_id"], fila["link_password_hash"]):
+        # Ni el nombre del archivo se enseña antes de la contraseña.
+        return _paginaDeEnlace("enlace_clave.html", destino=url_for("enlaceClave", token=token))
+    return _paginaDeEnlace("enlace.html", file=fila, token=token)
 
 
 @app.route("/s/<token>/descargar")
 def enlaceDescargar(token: str) -> Response:
     """Descarga del archivo de un enlace vigente."""
-    fila = _fila_de_enlace(token)
+    fila = _filaDescargable(token)
+    if fila["link_max_uses"] is not None:
+        _sinCondiciones()
     response = _enviar_fichero(fila, as_attachment=True)
+    if entregaElPrincipio(response) and not enlaces.RepositorioEnlaces(get_db()).gastar(fila["link_id"]):
+        # Otra descarga simultánea se ha llevado el último uso.
+        response.close()
+        abort(404)
     apuntarDescarga(response, fila, accesos.ACCION_DESCARGA_ENLACE)
     return response
 
@@ -2019,10 +2256,231 @@ def enlaceDescargar(token: str) -> Response:
 @app.route("/s/<token>/ver")
 def enlaceVer(token: str) -> Response:
     """Vista previa en línea, solo para tipos de la lista segura."""
-    fila = _fila_de_enlace(token)
+    fila = _filaDescargable(token)
+    if fila["link_max_uses"] is not None:
+        # Verlo también es llevárselo, y un reproductor hace varias peticiones:
+        # no hay una cuenta de usos que tenga sentido.
+        abort(404)
     if not is_previewable(fila["mime_type"]):
         abort(415)
     return _enviar_fichero(fila, as_attachment=False, mimetype=fila["mime_type"])
+
+
+def _sinCondiciones() -> None:
+    """Hace que la descarga en curso sea entera, ignorando Range y las cachés.
+
+    Con un máximo de usos cada petición cuenta. Sin esto, pedir el archivo desde
+    el segundo byte lo bajaría sin gastar ninguno.
+    """
+    for cabecera in ("HTTP_RANGE", "HTTP_IF_RANGE", "HTTP_IF_NONE_MATCH", "HTTP_IF_MODIFIED_SINCE"):
+        request.environ.pop(cabecera, None)
+
+
+def _enlaceAbierto(tipo: str, linkId: int, claveHash: str | None) -> bool:
+    """Si el enlace no lleva contraseña o ya se ha escrito en este navegador."""
+    return not claveHash or f"{tipo}{linkId}" in session.get("enlaces_abiertos", [])
+
+
+def _comprobarClave(tipo: str, linkId: int, claveHash: str | None, destino: str) -> Response:
+    """Atiende el formulario de contraseña de un enlace y vuelve a su página."""
+    ip = ip_cliente()
+    if segundos_de_bloqueo(ip) > 0:
+        flash("Demasiados intentos fallidos. Vuelve a intentarlo más tarde.", "error")
+    elif claveHash and enlaces.claveCorrecta(claveHash, request.form.get("clave", "")):
+        # Solo los últimos: la sesión viaja en una cookie de tamaño limitado.
+        session["enlaces_abiertos"] = [*session.get("enlaces_abiertos", []), f"{tipo}{linkId}"][-20:]
+    else:
+        registrar_intento_fallido(ip, "")
+        flash("La contraseña del enlace no es correcta.", "error")
+    return redirect(destino)
+
+
+def _paginaDeEnlace(plantilla: str, **datos) -> Response:
+    respuesta = app.make_response(render_template(plantilla, **datos))
+    respuesta.headers["X-Robots-Tag"] = "noindex, nofollow"
+    return respuesta
+
+
+@app.route("/s/<token>/clave", methods=["POST"])
+def enlaceClave(token: str) -> Response:
+    fila = _fila_de_enlace(token)
+    return _comprobarClave("s", fila["link_id"], fila["link_password_hash"],
+                           url_for("enlacePublico", token=token))
+
+
+# ── Enlaces de carpeta ────────────────────────────────────────────────────────
+
+def _carpetaParaEnlaces(folderId: int) -> sqlite3.Row:
+    if not enlaces_qr_activos():
+        abort(404)
+    return carpetaGestionable(folderId)
+
+
+@app.route("/folder/<int:folder_id>/enlaces", methods=["GET", "POST"])
+@login_required
+def enlacesDeCarpeta(folder_id: int) -> str | Response:
+    """Enlaces de una carpeta: para descargarla o para que otros suban a ella.
+
+    El POST pinta la página sin redirigir por lo mismo que compartirFichero.
+    """
+    carpeta = _carpetaParaEnlaces(folder_id)
+    repositorio = enlaces.RepositorioEnlacesCarpeta(get_db())
+    nuevo = None
+    if request.method == "POST":
+        try:
+            creado = repositorio.crear(
+                folder_id, request.form.get("tipo", ""), current_user.id,
+                request.form.get("caducidad", ""), ahora(),
+                enlaces.leerOpciones(request.form.get("clave", ""), request.form.get("maximo", "")))
+        except enlaces.CaducidadNoValida:
+            flash("Elige una de las caducidades de la lista.", "error")
+            return redirect(url_for("enlacesDeCarpeta", folder_id=folder_id))
+        except enlaces.OpcionNoValida as error:
+            flash(str(error), "error")
+            return redirect(url_for("enlacesDeCarpeta", folder_id=folder_id))
+        log.info("Enlace %s de la carpeta %s creado por %s; caduca %s",
+                 creado.id, folder_id, current_user.username, creado.expiraEn.isoformat())
+        nuevo = _enlaceConQr(url_for("enlaceCarpeta", token=creado.token), creado)
+    return render_template(
+        "enlaces_carpeta.html", carpeta=carpeta, nuevo=nuevo,
+        vigentes=repositorio.vigentesDeCarpeta(folder_id, ahora()),
+        caducidades=enlaces.ETIQUETAS_CADUCIDAD, caducidad_por_defecto="24h",
+        clave_minima=enlaces.LONGITUD_MINIMA_CLAVE, usos_maximos=enlaces.USOS_MAXIMOS)
+
+
+@app.route("/folder/<int:folder_id>/enlaces/<int:link_id>/revocar", methods=["POST"])
+@login_required
+def revocarEnlaceCarpeta(folder_id: int, link_id: int) -> Response:
+    _carpetaParaEnlaces(folder_id)
+    if enlaces.RepositorioEnlacesCarpeta(get_db()).revocar(link_id, folder_id):
+        log.info("Enlace %s de la carpeta %s revocado por %s", link_id, folder_id, current_user.username)
+        flash("Enlace revocado: ya no se puede usar.", "success")
+    else:
+        flash("Ese enlace ya no existía o había caducado.", "error")
+    return redirect(url_for("enlacesDeCarpeta", folder_id=folder_id))
+
+
+def _enlaceDeCarpeta(token: str, tipo: str | None = None, abierto: bool = True) -> sqlite3.Row:
+    """Enlace de carpeta vigente; cualquier otra cosa da el mismo 404.
+
+    Args:
+        tipo: Exige que sea de descarga o de subida.
+        abierto: Exige que ya se haya escrito su contraseña, si lleva.
+    """
+    enlace = enlaces.RepositorioEnlacesCarpeta(get_db()).vigentePorToken(
+        token, ahora()) if enlaces_qr_activos() else None
+    if enlace is None or (tipo and enlace["kind"] != tipo) or (
+            abierto and not _enlaceAbierto("c", enlace["id"], enlace["password_hash"])):
+        abort(404)
+    return enlace
+
+
+@app.route("/c/<token>")
+def enlaceCarpeta(token: str) -> Response:
+    """Página pública de un enlace de carpeta: su contenido, o un formulario para subir."""
+    enlace = _enlaceDeCarpeta(token, abierto=False)
+    if not _enlaceAbierto("c", enlace["id"], enlace["password_hash"]):
+        return _paginaDeEnlace("enlace_clave.html", destino=url_for("enlaceCarpetaClave", token=token))
+    archivos = [] if enlace["kind"] == enlaces.TIPO_SUBIDA else (
+        enlaces.RepositorioEnlacesCarpeta(get_db()).archivosDe(enlace))
+    return _paginaDeEnlace("enlace_carpeta.html", enlace=enlace, archivos=archivos, token=token)
+
+
+@app.route("/c/<token>/clave", methods=["POST"])
+def enlaceCarpetaClave(token: str) -> Response:
+    enlace = _enlaceDeCarpeta(token, abierto=False)
+    return _comprobarClave("c", enlace["id"], enlace["password_hash"],
+                           url_for("enlaceCarpeta", token=token))
+
+
+@app.route("/c/<token>/zip")
+def enlaceCarpetaZip(token: str) -> Response:
+    """Todo lo que enseña el enlace, en un ZIP. Cuenta como un uso."""
+    enlace = _enlaceDeCarpeta(token, enlaces.TIPO_DESCARGA)
+    repositorio = enlaces.RepositorioEnlacesCarpeta(get_db())
+    filas = repositorio.archivosDe(enlace)
+    response = respuestaZip(filas, enlace["folder_name"])
+    if response is None:
+        abort(404)
+    if request.method == "GET":
+        if not repositorio.gastar(enlace["id"]):
+            abort(404)
+        apuntarArchivos(accesos.ACCION_DESCARGA_ENLACE,
+                        [(f["original_name"], f["size_bytes"]) for f in filas])
+    return response
+
+
+@app.route("/c/<token>/archivo/<int:file_id>")
+def enlaceCarpetaArchivo(token: str, file_id: int) -> Response:
+    """Un archivo suelto del enlace. Con un máximo de usos solo se ofrece el ZIP."""
+    enlace = _enlaceDeCarpeta(token, enlaces.TIPO_DESCARGA)
+    repositorio = enlaces.RepositorioEnlacesCarpeta(get_db())
+    fila = next((f for f in repositorio.archivosDe(enlace) if f["id"] == file_id), None)
+    if fila is None or enlace["max_uses"] is not None:
+        abort(404)
+    response = _enviar_fichero(fila, as_attachment=True)
+    if entregaElPrincipio(response):
+        repositorio.gastar(enlace["id"])
+    apuntarDescarga(response, fila, accesos.ACCION_DESCARGA_ENLACE)
+    return response
+
+
+@app.route("/c/<token>/subir", methods=["POST"])
+def enlaceCarpetaSubir(token: str) -> Response:
+    """Recibe archivos de alguien sin cuenta y lleva a la página con el resultado.
+
+    A app.js se le contesta con la dirección en vez de redirigir: XMLHttpRequest
+    seguiría la redirección por su cuenta y se quedaría él con el aviso.
+    """
+    destino = _recibirPorEnlace(token)
+    if request.headers.get("X-Requested-With") == "XMLHttpRequest":
+        return jsonify(url=destino)
+    return redirect(destino)
+
+
+def _recibirPorEnlace(token: str) -> str:
+    """Guarda lo enviado, privado y del dueño de la carpeta, y deja el aviso.
+
+    Returns:
+        Página a la que ir después.
+    """
+    enlace = _enlaceDeCarpeta(token, enlaces.TIPO_SUBIDA)
+    destino = url_for("enlaceCarpeta", token=token)
+    recibidos = [(f, secure_filename(f.filename)) for f in request.files.getlist("files") if f.filename]
+    recibidos = [(f, nombre) for f, nombre in recibidos if nombre]
+    if not recibidos:
+        flash("Debes seleccionar al menos un archivo.", "error")
+        return destino
+    repositorio = enlaces.RepositorioEnlacesCarpeta(get_db())
+    # Se cuentan antes de guardarlos: dos envíos a la vez no pueden pasarse.
+    if not repositorio.gastar(enlace["id"], len(recibidos)):
+        flash(f"El enlace solo admite {enlace['max_uses'] - enlace['uses']} archivo(s) más.", "error")
+        return destino
+    subidos: list[tuple[str, int]] = []
+    fallo = None
+    for archivo, nombre in recibidos:
+        guardado = nombreEnDisco(nombre)
+        guardar_subida(archivo, os.path.join(UPLOAD_DIR, guardado))
+        try:
+            subidos.append((nombre, darDeAlta(
+                nombre, guardado, enlace["owner_id"], "private", [], enlace["folder_id"])))
+            get_db().commit()
+        except gestion.ErrorGestion as error:
+            # El motivo exacto (cuota, disco) es del dueño, no de quien visita.
+            log.warning("Subida por el enlace %s rechazada: %s", enlace["id"], error.mensaje)
+            fallo = f"«{nombre}» no se ha podido guardar. Avisa a quien te pasó el enlace."
+            break
+    if len(subidos) < len(recibidos):
+        repositorio.gastar(enlace["id"], len(subidos) - len(recibidos))
+    apuntarArchivos(accesos.ACCION_SUBIDA_ENLACE, subidos)
+    if subidos:
+        flash(f"{len(subidos)} archivo(s) enviado(s). ¡Gracias!", "success")
+    if fallo:
+        flash(fallo, "error")
+    # Si era el último uso, la página del enlace ya no existe.
+    if repositorio.vigentePorToken(token, ahora()) is None:
+        return url_for("index")
+    return destino
 
 
 @app.route("/strip_metadata/<int:file_id>", methods=["POST"])
@@ -2145,13 +2603,323 @@ def ver_metadatos(file_id: int) -> tuple[Response, int] | Response:
 def delete_file(file_id):
     # Autor o administración, como el resto de acciones sobre un archivo.
     row = ficheroGestionable(file_id)
-    db = get_db()
-    db.execute("DELETE FROM files WHERE id = ?", (file_id,))
-    db.commit()
-    borrar_de_disco(row["stored_name"])
-    log.info("Archivo %s borrado por %s", file_id, current_user.username)
-    flash("Archivo eliminado.", "success")
+    enPapelera = eliminarFicheros([row])
+    log.info("Archivo %s eliminado por %s", file_id, current_user.username)
+    flash("Archivo eliminado. Puedes recuperarlo en la papelera." if enPapelera
+          else "Archivo eliminado.", "success")
     return volverAlListado(row["folder_id"])
+
+
+# ── Papelera ──────────────────────────────────────────────────────────────────
+
+def eliminarFicheros(filas: list[sqlite3.Row]) -> bool:
+    """Elimina archivos: a la papelera, o del disco si está desactivada. Confirma.
+
+    Returns:
+        True si se pueden recuperar.
+    """
+    db = get_db()
+    if dias_papelera() > 0:
+        repositorio = papelera.RepositorioPapelera(db)
+        cuando = ahora()
+        for fila in filas:
+            repositorio.tirar(fila["id"], current_user.username, cuando)
+        db.commit()
+        return True
+    db.executemany("DELETE FROM files WHERE id = ?", [(fila["id"],) for fila in filas])
+    db.commit()
+    # Del disco solo después del commit: si la base de datos fallara, los
+    # archivos seguirían enteros y con su fila.
+    for fila in filas:
+        borrar_de_disco(fila["stored_name"])
+    return False
+
+
+def _filaDePapelera(fileId: int) -> sqlite3.Row:
+    """Archivo de la papelera, si quien pide es su autor o la administración.
+
+    Raises:
+        NotFound: Si no existe o es de otro.
+    """
+    fila = papelera.RepositorioPapelera(get_db()).obtener(fileId)
+    if fila is None or not _can_manage_file(fila):
+        abort(404)
+    return fila
+
+
+@app.route("/papelera")
+@login_required
+def verPapelera() -> str:
+    """Lo eliminado por recuperar: lo propio, o lo de todos si se es administración."""
+    dias = dias_papelera()
+    filas = papelera.RepositorioPapelera(get_db()).listar(
+        None if current_user.is_admin else current_user.id)
+    return render_template("papelera.html", files=[
+        {**dict(f), "caduca": (datetime.fromisoformat(f["deleted_at"]) + timedelta(days=dias)).isoformat()}
+        for f in filas])
+
+
+@app.route("/papelera/<int:file_id>/restaurar", methods=["POST"])
+@login_required
+def restaurarFichero(file_id: int) -> Response:
+    fila = _filaDePapelera(file_id)
+    if not os.path.exists(os.path.join(UPLOAD_DIR, fila["stored_name"])):
+        flash("No se puede restaurar: el archivo ya no está en el disco.", "error")
+        return redirect(url_for("verPapelera"))
+    db = get_db()
+    restaurado = papelera.RepositorioPapelera(db).restaurar(file_id, current_user.id)
+    db.commit()
+    if restaurado:
+        log.info("Archivo %s restaurado por %s", file_id, current_user.username)
+        flash(f"«{fila['original_name']}» restaurado con sus permisos.", "success")
+    else:
+        flash("Ese archivo ya no estaba en la papelera.", "error")
+    return redirect(url_for("verPapelera"))
+
+
+@app.route("/papelera/<int:file_id>/borrar", methods=["POST"])
+@login_required
+def borrarDePapelera(file_id: int) -> Response:
+    _filaDePapelera(file_id)
+    _borrarDefinitivo([file_id])
+    flash("Archivo borrado definitivamente.", "success")
+    return redirect(url_for("verPapelera"))
+
+
+@app.route("/papelera/vaciar", methods=["POST"])
+@login_required
+def vaciarPapelera() -> Response:
+    """Borra del todo lo que la página enseña a quien lo pide."""
+    filas = papelera.RepositorioPapelera(get_db()).listar(
+        None if current_user.is_admin else current_user.id)
+    _borrarDefinitivo([f["id"] for f in filas])
+    flash(f"{len(filas)} archivo(s) borrado(s) definitivamente.", "success")
+    return redirect(url_for("verPapelera"))
+
+
+def _borrarDefinitivo(fileIds: list[int]) -> None:
+    db = get_db()
+    repositorio = papelera.RepositorioPapelera(db)
+    nombres = [repositorio.borrar(fileId) for fileId in fileIds]
+    db.commit()
+    for nombre in nombres:
+        if nombre:
+            borrar_de_disco(nombre)
+    log.info("Archivos %s borrados de la papelera por %s", fileIds, current_user.username)
+
+
+# ── Descargar varios en un ZIP ────────────────────────────────────────────────
+
+def abrirEnClaro(row: sqlite3.Row):
+    """Contenido en claro de un archivo, descifrándolo según se lee si hace falta."""
+    ruta = os.path.join(UPLOAD_DIR, row["stored_name"])
+    return cifrado.LectorDescifrado(ruta, CLAVE_MAESTRA) if row["encrypted"] else open(ruta, "rb")
+
+
+def respuestaZip(filas: list[sqlite3.Row], nombre: str) -> Response | None:
+    """ZIP con esos archivos, generado según se descarga.
+
+    Returns:
+        La respuesta, o None si ninguno está en el disco.
+    """
+    presentes = [f for f in filas if os.path.exists(os.path.join(UPLOAD_DIR, f["stored_name"]))]
+    if not presentes:
+        return None
+    nombres = empaquetado.nombresUnicos(f["original_name"] for f in presentes)
+    entradas = [
+        empaquetado.Entrada(
+            nombre=dentro, tamano=fila["size_bytes"],
+            fecha=datetime.fromisoformat(fila["modified_at"] or fila["uploaded_at"]),
+            abrir=lambda fila=fila: abrirEnClaro(fila))
+        for dentro, fila in zip(nombres, presentes)
+    ]
+
+    def generar() -> Iterator[bytes]:
+        try:
+            yield from empaquetado.generarZip(entradas)
+        except (OSError, cifrado.ErrorCifrado) as exc:
+            # La respuesta ya ha empezado: solo queda cortarla. El navegador la
+            # da por fallida en vez de dejar un ZIP incompleto que parezca bueno.
+            log.error("ZIP «%s» interrumpido: %s", nombre, exc)
+            raise
+
+    response = Response(generar(), mimetype="application/zip")
+    response.headers.set("Content-Disposition", "attachment",
+                         filename=f"{secure_filename(nombre) or 'archivos'}.zip")
+    return response
+
+
+@app.route("/folder/<int:folder_id>/zip")
+def descargarCarpeta(folder_id: int) -> Response:
+    """La carpeta en un ZIP, con los archivos a los que tiene acceso quien pide."""
+    filas = [f for f in visible_files_for_current_user() if f["folder_id"] == folder_id]
+    carpeta = carpetas.RepositorioCarpetas(get_db()).obtener(folder_id)
+    response = respuestaZip(filas, carpeta["name"]) if carpeta and filas else None
+    if response is None:
+        abort(404)
+    if request.method == "GET":
+        apuntarArchivos(accesos.ACCION_DESCARGA, [(f["original_name"], f["size_bytes"]) for f in filas])
+    return response
+
+
+@app.route("/zip", methods=["POST"])
+def descargarSeleccion() -> Response:
+    """Los archivos marcados en la lista, en un ZIP. También sin sesión, si son públicos."""
+    origen = request.form.get("origen", type=int)
+    try:
+        ids = gestion.idsDeFormulario(request.form.getlist("file_ids"))
+    except gestion.ErrorGestion as error:
+        flash(error.mensaje, "error")
+        return volverAlListado(origen)
+    filas = get_db().execute(
+        f"SELECT * FROM files WHERE id IN ({','.join('?' * len(ids))})", ids).fetchall()
+    filas = [f for f in filas if can_access_file(f)]
+    response = respuestaZip(filas, f"archivos-{ahora():%Y%m%d-%H%M}")
+    if response is None:
+        flash("Ninguno de los archivos seleccionados está disponible.", "error")
+        return volverAlListado(origen)
+    apuntarArchivos(accesos.ACCION_DESCARGA, [(f["original_name"], f["size_bytes"]) for f in filas])
+    return response
+
+
+# ── Subidas por trozos ────────────────────────────────────────────────────────
+# Las usa app.js; sin JavaScript queda el formulario de /upload. El protocolo y
+# por qué reintentar es seguro están en subidas.py.
+RUTA_SUBIDAS = "/api/subidas"
+
+
+@app.errorhandler(subidas.ErrorSubida)
+def subidaRechazada(error: subidas.ErrorSubida) -> tuple[Response, int]:
+    return jsonify(error=error.mensaje), error.codigo
+
+
+def _subidaPropia(subidaId: str) -> sqlite3.Row:
+    fila = subidas.RepositorioSubidas(get_db()).obtener(subidaId, current_user.id)
+    if fila is None:
+        raise subidas.ErrorSubida("La subida ya no existe. Vuelve a empezarla.", 404)
+    return fila
+
+
+@app.route(RUTA_SUBIDAS, methods=["POST"])
+@login_required
+def abrirSubida() -> Response:
+    """Empieza una subida, o recupera la que quedó a medias de ese archivo."""
+    datos = request.get_json(silent=True)
+    datos = datos if isinstance(datos, dict) else {}
+    nombre = secure_filename(str(datos.get("nombre", "")))
+    tamano = datos.get("tamano")
+    if not nombre or type(tamano) is not int or tamano < 0:
+        raise subidas.ErrorSubida("El nombre o el tamaño del archivo no son válidos.")
+    limite = request.max_content_length
+    if limite is not None and tamano > limite:
+        raise subidas.ErrorSubida(
+            f"«{nombre}» supera el límite de subida ({limite_subida_mb()} MB).", 413)
+    try:
+        folderId = carpetaDeFormulario(str(datos.get("carpeta") or ""))
+    except carpetas.ErrorCarpeta as error:
+        raise subidas.ErrorSubida(error.mensaje) from error
+    eleccion = datos.get("visibilidad")
+    pedidos = datos.get("compartidos")
+    compartidos = [
+        int(uid) for uid in pedidos if str(uid).isascii() and str(uid).isdigit() and len(str(uid)) <= 18
+    ] if eleccion == "private_select" and isinstance(pedidos, list) else []
+
+    db = get_db()
+    repositorio = subidas.RepositorioSubidas(db)
+    subidaId = repositorio.abrir(
+        current_user.id, nombre, tamano, str(datos.get("huella", ""))[:subidas.LONGITUD_MAXIMA_HUELLA],
+        "public" if eleccion == "public" else "private", compartidos, folderId, ahora())
+    ruta = subidas.rutaParcial(UPLOAD_DIR, subidaId)
+    recibido = subidas.recibido(ruta)
+    # Antes de recibir nada: descubrir al final que 20 GB no caben sale caro.
+    # Se vuelve a comprobar al cerrar.
+    libre = espacio_libre_mb()
+    if libre is not None and libre - (tamano - recibido) / gestion.MB <= disco_reservado_mb():
+        db.rollback()
+        raise subidas.ErrorSubida(f"«{nombre}» no cabe en el disco del servidor.", 507)
+    cuota = cuota_usuario_mb()
+    ocupado = bytesDeUsuario(current_user.id) + repositorio.bytesPendientes(current_user.id, subidaId)
+    if cuota > 0 and ocupado + tamano > cuota * gestion.MB:
+        db.rollback()
+        raise subidas.ErrorSubida(
+            f"«{nombre}» supera tu cuota de {cuota} MB. Elimina archivos y vacía la papelera.", 413)
+    db.commit()
+    # "ab" lo crea si falta y no toca lo ya recibido.
+    with open(ruta, "ab"):
+        pass
+    return jsonify(id=subidaId, recibido=recibido,
+                   trozo=min(subidas.BYTES_TROZO, limite or subidas.BYTES_TROZO))
+
+
+@app.route(f"{RUTA_SUBIDAS}/<subida_id>", methods=["GET"])
+@login_required
+def consultarSubida(subida_id: str) -> Response:
+    """Por dónde va una subida: es lo que se pregunta tras un corte."""
+    fila = _subidaPropia(subida_id)
+    return jsonify(estado=fila["status"],
+                   recibido=subidas.recibido(subidas.rutaParcial(UPLOAD_DIR, fila["id"])))
+
+
+@app.route(f"{RUTA_SUBIDAS}/<subida_id>", methods=["PATCH"])
+@login_required
+def recibirTrozo(subida_id: str) -> Response:
+    """Recibe un trozo, en crudo, a partir del byte `desde`."""
+    fila = _subidaPropia(subida_id)
+    if fila["status"] != subidas.ABIERTA:
+        raise subidas.ErrorSubida("Esa subida ya está cerrada.", 409)
+    libre = espacio_libre_mb()
+    if libre is not None and libre <= disco_reservado_mb():
+        raise subidas.ErrorSubida("El servidor se ha quedado sin espacio.", 507)
+    recibido = subidas.escribirTrozo(
+        subidas.rutaParcial(UPLOAD_DIR, fila["id"]), request.stream,
+        request.args.get("desde", -1, type=int), request.content_length or 0, fila["size_bytes"])
+    db = get_db()
+    subidas.RepositorioSubidas(db).tocar(fila["id"], ahora())
+    db.commit()
+    return jsonify(recibido=recibido)
+
+
+@app.route(f"{RUTA_SUBIDAS}/<subida_id>/terminar", methods=["POST"])
+@login_required
+def terminarSubida(subida_id: str) -> Response:
+    """Cierra una subida completa: la cifra si es privada y la pone en la lista.
+
+    Repetirla es seguro: si la respuesta se perdió por el camino, la segunda vez
+    contesta que ya está hecha en vez de duplicar el archivo.
+    """
+    db = get_db()
+    repositorio = subidas.RepositorioSubidas(db)
+    fila = _subidaPropia(subida_id)
+    if fila["status"] != subidas.HECHA:
+        ruta = subidas.rutaParcial(UPLOAD_DIR, fila["id"])
+        if fila["status"] == subidas.ABIERTA and subidas.recibido(ruta) != fila["size_bytes"]:
+            raise subidas.ErrorSubida("Al archivo le falta una parte.", 409)
+        if not repositorio.pasarA(fila["id"], subidas.ABIERTA, subidas.CERRANDO):
+            db.rollback()
+            return jsonify(estado=subidas.CERRANDO), 202
+        db.commit()
+        guardado = nombreEnDisco(fila["name"])
+        try:
+            os.replace(ruta, os.path.join(UPLOAD_DIR, guardado))
+            os.chmod(os.path.join(UPLOAD_DIR, guardado), 0o644)
+            tamano = darDeAlta(fila["name"], guardado, current_user.id, fila["visibility"],
+                               json.loads(fila["shared_users"]), fila["folder_id"])
+        except (gestion.ErrorGestion, OSError) as exc:
+            db.rollback()
+            repositorio.borrar(fila["id"])
+            db.commit()
+            if isinstance(exc, gestion.ErrorGestion):
+                raise subidas.ErrorSubida(exc.mensaje, 413) from exc
+            log.error("No se pudo cerrar la subida %s: %s", fila["id"], exc)
+            raise subidas.ErrorSubida("El servidor no pudo guardar el archivo.", 500) from exc
+        repositorio.pasarA(fila["id"], subidas.CERRANDO, subidas.HECHA)
+        db.commit()
+        apuntarArchivos(accesos.ACCION_SUBIDA, [(fila["name"], tamano)])
+    # El último de la tanda deja preparado el aviso de la página siguiente.
+    total = request.args.get("total", 0, type=int)
+    if total > 0:
+        flash(f"{total} archivo(s) subido(s) correctamente.", "success")
+    return jsonify(estado=subidas.HECHA, url=urlDeCarpeta(fila["folder_id"]))
 
 
 # ── Gestión de archivos: renombrar, editar, reemplazar y lotes ────────────────
@@ -2182,10 +2950,15 @@ def ficheroGestionable(fileId: int) -> sqlite3.Row:
 
 
 def bytesDeUsuario(userId: int) -> int:
-    """Bytes (en claro) que ocupan todos los archivos de un usuario."""
+    """Bytes (en claro) que ocupan los archivos de un usuario.
+
+    Con los de la papelera: siguen en el disco, y no contarlos dejaría saltarse
+    la cuota eliminando y volviendo a subir.
+    """
     return get_db().execute(
-        "SELECT COALESCE(SUM(size_bytes), 0) AS total FROM files WHERE uploader_id = ?",
-        (userId,),
+        "SELECT (SELECT COALESCE(SUM(size_bytes), 0) FROM files WHERE uploader_id = :id) + "
+        "(SELECT COALESCE(SUM(size_bytes), 0) FROM trash WHERE uploader_id = :id) AS total",
+        {"id": userId},
     ).fetchone()["total"]
 
 
@@ -2451,6 +3224,7 @@ def _cambiarVisibilidadEnLote(db, filas: list[sqlite3.Row], visibility: str) -> 
         # pasar de público a privado; entonces caen sus enlaces QR.
         if enlaces.seRestringeAcceso(fila["visibility"], (), visibility, ()):
             repositorio.revocarDeFichero(fila["id"])
+            enlaces.RepositorioEnlacesCarpeta(db).revocarDescargas(fila["folder_id"])
         # Confirmado archivo a archivo: el disco ya cambió, y una caída a
         # mitad del lote no debe dejar las filas anteriores sin reflejarlo.
         db.commit()
@@ -2491,14 +3265,10 @@ def accionLote():
 
     fallidos = 0
     if accion == gestion.ACCION_BORRAR:
-        idsValidos = [fila["id"] for fila in gestionables]
-        db.execute(f"DELETE FROM files WHERE id IN ({','.join('?' * len(idsValidos))})", idsValidos)
-        db.commit()
-        # Del disco solo después del commit: si la base de datos fallara, los
-        # archivos seguirían enteros y con su fila.
-        for fila in gestionables:
-            borrar_de_disco(fila["stored_name"])
+        enPapelera = eliminarFicheros(gestionables)
         mensaje = f"{len(gestionables)} archivo(s) eliminado(s)."
+        if enPapelera:
+            mensaje += " Puedes recuperarlos en la papelera."
     elif accion == gestion.ACCION_MOVER:
         repositorio = carpetas.RepositorioCarpetas(db)
         repositorio.mover([fila["id"] for fila in gestionables], folderId)
@@ -2566,12 +3336,24 @@ def admin():
                     "UPDATE users SET password_hash = ?, must_change_password = 1 WHERE id = ?",
                     (generate_password_hash(new_password), target["id"]),
                 )
+                cerrarSesiones(target["id"])
                 db.commit()
                 flash(
                     f"Contraseña de '{target['username']}' actualizada. "
                     "Deberá cambiarla en su próximo inicio de sesión.",
                     "success",
                 )
+        elif action == "reset_totp":
+            user_id = request.form.get("user_id", "")
+            target = db.execute("SELECT * FROM users WHERE id = ?", (int(user_id),)
+                                ).fetchone() if user_id.isdigit() else None
+            if not target:
+                flash("Usuario no encontrado.", "error")
+            else:
+                doblefactor.desactivarUsuario(db, target["id"])
+                db.commit()
+                log.info("Segundo factor de %s quitado por %s", target["username"], current_user.username)
+                flash(f"'{target['username']}' ya puede entrar solo con su contraseña.", "success")
         elif action == "delete_user":
             # `int(user_id)` a pelo daba un 500 con cualquier valor no numérico;
             # el resto de acciones ya usaban isdigit().
@@ -2580,36 +3362,23 @@ def admin():
                 flash("Usuario no encontrado.", "error")
             elif int(user_id) == current_user.id:
                 flash("No puedes eliminar tu propia cuenta.", "error")
+            elif not db.execute("SELECT 1 FROM users WHERE id = ? AND is_admin = 0",
+                                (int(user_id),)).fetchone():
+                flash("No se puede eliminar a un administrador.", "error")
             else:
-                # Los ficheros del usuario se borran del disco a mano: el ON
-                # DELETE CASCADE se lleva las filas de `files`, pero deja los
-                # archivos en /data/uploads ocupando sitio para siempre y sin
-                # ninguna fila que los mencione, así que nadie los encuentra ya.
-                # Se leen ANTES de borrar, que es cuando todavía se sabe cuáles
-                # son.
-                huerfanos = [
-                    r["stored_name"]
-                    for r in db.execute(
-                        "SELECT stored_name FROM files WHERE uploader_id = ?",
-                        (int(user_id),),
-                    )
-                ]
-                cur = db.execute(
-                    "DELETE FROM users WHERE id = ? AND is_admin = 0", (int(user_id),)
-                )
+                # Los archivos se eliminan antes y aparte: el ON DELETE CASCADE
+                # se llevaría sus filas y dejaría el contenido en el disco, sin
+                # nada que lo mencione. En la papelera quedan sin dueño, a la
+                # vista solo de la administración.
+                filas = db.execute(
+                    "SELECT * FROM files WHERE uploader_id = ?", (int(user_id),)).fetchall()
+                enPapelera = eliminarFicheros(filas)
+                db.execute("DELETE FROM users WHERE id = ? AND is_admin = 0", (int(user_id),))
                 db.commit()
-                if cur.rowcount:
-                    borrados = sum(1 for n in huerfanos if borrar_de_disco(n))
-                    log.info(
-                        "Usuario %s eliminado; %d de %d archivos borrados del disco",
-                        user_id, borrados, len(huerfanos),
-                    )
-                    flash(
-                        f"Usuario eliminado junto con {len(huerfanos)} archivo(s).",
-                        "success",
-                    )
-                else:
-                    flash("No se puede eliminar a un administrador.", "error")
+                log.info("Usuario %s eliminado con %d archivos", user_id, len(filas))
+                flash(f"Usuario eliminado. Sus {len(filas)} archivo(s) están en la papelera."
+                      if enPapelera else f"Usuario eliminado junto con {len(filas)} archivo(s).",
+                      "success")
         return redirect(url_for("admin"))
 
     users = db.execute("SELECT * FROM users ORDER BY is_admin DESC, username").fetchall()
@@ -2641,6 +3410,39 @@ def adminCifrado() -> Response | str:
         archivos=estado_cifrado(db),
         clave=cifrado.estadoClave(DATA_DIR, os.environ.get("MASTER_KEY"), CLAVE_MAESTRA),
     )
+
+
+# Sin noticias durante este tiempo, una copia «en marcha» es de un proceso que murió.
+MINUTOS_COPIA_SIN_NOTICIAS = 5
+
+
+@app.route("/admin/copias", methods=["GET", "POST"])
+@login_required
+def adminCopias() -> Response | str:
+    """Copias de seguridad: estado, lista y pedir una ahora.
+
+    La web solo deja la petición: copiar cientos de GB no cabe en una petición
+    HTTP. La hace mantenimiento.py.
+    """
+    if not current_user.is_admin:
+        abort(403)
+    if request.method == "POST":
+        copias.pedir(DATA_DIR)
+        log.info("Copia de seguridad pedida por %s", current_user.username)
+        flash("Copia pedida: empieza en menos de un minuto.", "success")
+        return redirect(url_for("adminCopias"))
+    situacion = copias.leerEstado(DATA_DIR)
+    enCurso = situacion.get("en_curso")
+    if enCurso and ahora() - datetime.fromisoformat(enCurso["visto"]) > timedelta(
+            minutes=MINUTOS_COPIA_SIN_NOTICIAS):
+        enCurso = None
+    destino = copias.directorioDeCopias(DATA_DIR)
+    return render_template(
+        "copias.html", estado=situacion, en_curso=enCurso, pedida=copias.pedida(DATA_DIR),
+        copias=copias.listar(destino), destino=destino,
+        mismo_disco=copias.mismoDisco(DATA_DIR, destino),
+        cada=ajustes.valor("backup_every_hours", DATA_DIR),
+        conservar=ajustes.valor("backup_keep", DATA_DIR))
 
 
 @app.route("/api/health")
@@ -2815,7 +3617,7 @@ def api_estado() -> Response:
     # Lo fija make_session_permanent para ESTA petición según el ajuste y la
     # IP de origen: la prueba de subida no puede pasarse de ahí o recibiría un
     # 413 (y con él un aviso de "archivo demasiado grande" sin sentido).
-    limiteSubida = app.config.get("MAX_CONTENT_LENGTH")
+    limiteSubida = request.max_content_length
     maxSubida = estado.MAX_BYTES_PRUEBA if not limiteSubida else min(
         estado.MAX_BYTES_PRUEBA, limiteSubida // 2
     )
@@ -3235,6 +4037,8 @@ if __name__ == "__main__":
     # conexiones en paralelo con hilos, sin capar el ancho de banda.
     from waitress import serve
 
+    # En Docker es un proceso aparte (docker-entrypoint.sh).
+    threading.Thread(target=mantenimiento.bucle, args=(DATA_DIR,), daemon=True).start()
     log.info("Servidor escuchando en http://0.0.0.0:%s", SERVER_PORT)
     log.info("  local: http://127.0.0.1:%s", SERVER_PORT)
     log.info("  LAN:   http://%s:%s", lan_ip(), SERVER_PORT)

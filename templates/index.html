@@ -52,6 +52,15 @@
         </button>
       </div>
     {% endif %}
+    {% if carpeta and files %}
+      <a class="btn btn-ghost" href="{{ url_for('descargarCarpeta', folder_id=carpeta.id) }}">{{ icono(iconos.descargar) }}ZIP</a>
+    {% endif %}
+    {% if gestiona_carpeta and enlaces_qr_activos %}
+      <a class="btn btn-ghost" href="{{ url_for('enlacesDeCarpeta', folder_id=carpeta.id) }}">{{ icono(iconos.qr) }}Enlaces{% if enlaces_carpeta %} ({{ enlaces_carpeta }}){% endif %}</a>
+    {% endif %}
+    {% if current_user.is_authenticated and not carpeta %}
+      <a class="btn btn-ghost" href="{{ url_for('verPapelera') }}">{{ icono(iconos.eliminar) }}Papelera</a>
+    {% endif %}
     {% if gestiona_carpeta %}
       <button type="button" class="btn btn-ghost" data-action="open-modal"
               data-modal="carpeta-overlay">{{ icono(iconos.editar) }}Renombrar</button>
@@ -134,16 +143,20 @@
 
     {# Acciones en lote. Las casillas de las filas están fuera del formulario
        (en la tabla) y se asocian a él con el atributo form. El servidor vuelve
-       a comprobar el permiso de cada archivo: la casilla solo se pinta en los
-       que se pueden gestionar por comodidad, no como control de acceso. #}
+       a comprobar el permiso de cada archivo. La casilla sale en todos, porque
+       cualquiera que los vea puede bajarlos en un ZIP; las demás acciones se
+       saltan los que no se pueden gestionar. #}
     {% set hayGestionables = current_user.is_authenticated and (current_user.is_admin
          or (files | selectattr('uploader_id', 'equalto', current_user.id) | list)) %}
-    {% if hayGestionables %}
-      <form method="post" action="{{ url_for('accionLote') }}" id="lote-form"
-            class="lote-barra hidden" aria-live="polite">
+      <form method="post" action="{{ url_for('accionLote') if hayGestionables else url_for('descargarSeleccion') }}" id="lote-form"
+            class="lote-barra hidden" aria-live="polite" data-papelera="{{ dias_papelera or '' }}">
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
         <input type="hidden" name="origen" value="{{ origen }}">
         <span id="lote-cuenta">0 seleccionados</span>
+        {# Fuera del desplegable: descargar no cambia nada ni pide confirmación. #}
+        <button type="submit" class="btn btn-small" formaction="{{ url_for('descargarSeleccion') }}"
+                data-sin-confirmar>Descargar ZIP</button>
+        {% if hayGestionables %}
         <select name="accion" id="lote-accion" aria-label="Acción en lote">
           <option value="move">Mover a carpeta</option>
           <option value="public">Hacer públicos</option>
@@ -158,19 +171,17 @@
           {% endfor %}
         </select>
         <button type="submit" class="btn btn-small">Aplicar</button>
+        {% endif %}
         <button type="button" class="btn btn-small btn-ghost" id="lote-limpiar">Quitar selección</button>
       </form>
-    {% endif %}
 
     <div class="table-wrap files-view" id="files-view" data-vista="lista">
       <table class="file-table">
         <thead>
           <tr>
             <th>
-              {% if hayGestionables %}
-                <input type="checkbox" class="sel-todos" id="sel-todos"
-                       title="Seleccionar los visibles" aria-label="Seleccionar todos los archivos visibles">
-              {% endif %}
+              <input type="checkbox" class="sel-todos" id="sel-todos"
+                     title="Seleccionar los visibles" aria-label="Seleccionar todos los archivos visibles">
               Nombre
             </th>
             <th>Subido por</th>
@@ -191,10 +202,8 @@
                 data-size="{{ f.size_bytes or 0 }}"
                 data-fecha="{{ f.uploaded_at }}">
               <td class="col-name">
-                {% if current_user.is_authenticated and (current_user.is_admin or current_user.id == f.uploader_id) %}
-                  <input type="checkbox" class="sel-fichero" name="file_ids" value="{{ f.id }}"
-                         form="lote-form" aria-label="Seleccionar {{ f.original_name }}">
-                {% endif %}
+                <input type="checkbox" class="sel-fichero" name="file_ids" value="{{ f.id }}"
+                       form="lote-form" aria-label="Seleccionar {{ f.original_name }}">
                 {# Etiqueta con la extensión: solo se ve en la vista de bloques. #}
                 <span class="file-ext" aria-hidden="true">{{ f.original_name.rsplit('.', 1)[-1][:4] if '.' in f.original_name else '?' }}</span>
                 <span class="file-name">{{ f.original_name }}</span>
@@ -278,7 +287,7 @@
                 {% endif %}
                 {% if puedeGestionar %}
                   <form class="accion-peligrosa" method="post" action="{{ url_for('delete_file', file_id=f.id) }}"
-                        data-confirm="¿Eliminar este archivo? No se puede deshacer.">
+                        data-confirm="{% if dias_papelera %}¿Mover este archivo a la papelera? Se podrá recuperar durante {{ dias_papelera }} días.{% else %}¿Eliminar este archivo? No se puede deshacer.{% endif %}">
                     <input type="hidden" name="origen" value="{{ origen }}">
                     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                     <button type="submit" class="btn btn-icon btn-icon-danger"

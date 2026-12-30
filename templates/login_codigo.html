@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+{% block title %}Código de verificación{% endblock %}
+{% block content %}
+  <div class="center-screen">
+    <div>
+      <h1>Verificación en dos pasos</h1>
+      <form method="post" class="form-box">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <label>Código de la aplicación
+          <input type="text" name="codigo" required autofocus autocomplete="one-time-code"
+                 autocapitalize="characters" spellcheck="false" maxlength="40">
+        </label>
+        <p class="hint">¿Sin el móvil? Escribe uno de tus códigos de recuperación.</p>
+        <button type="submit" class="btn">Entrar</button>
+      </form>
+    </div>
+  </div>
+{% endblock %}

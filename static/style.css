@@ -2378,3 +2378,21 @@ input[type="number"]:disabled::-webkit-inner-spin-button {
   font-size: 0.95rem;
 }
 .carpeta-form input[type="text"]:focus { outline: none; border-color: var(--accent); }
+
+/* ── Verificación en dos pasos y copias ─────────────────────────────────── */
+.codigos-recuperacion {
+  list-style: none;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(13rem, 1fr));
+  gap: 0.5rem;
+}
+.codigos-recuperacion code, .clave-totp { user-select: all; overflow-wrap: anywhere; }
+.comandos {
+  overflow-x: auto;
+  padding: 0.85rem 1rem;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg-panel-alt);
+  font-size: 0.82rem;
+}

@@ -45,6 +45,7 @@
             <th>Usuario</th>
             <th>Rol</th>
             <th>Debe cambiar contraseña</th>
+            <th>Dos pasos</th>
             <th></th>
           </tr>
         </thead>
@@ -54,6 +55,7 @@
               <td class="col-name">{{ u.username }}</td>
               <td>{{ 'Admin' if u.is_admin else 'Usuario' }}</td>
               <td>{{ 'Sí' if u.must_change_password else 'No' }}</td>
+              <td>{{ 'Sí' if u.totp_secret else 'No' }}</td>
               <td class="actions">
                 <div class="actions-inner">
                 {% if u.id != current_user.id %}
@@ -66,8 +68,16 @@
                     <button type="submit" class="btn btn-small">Cambiar contraseña</button>
                   </form>
                 {% endif %}
+                {% if u.totp_secret and u.id != current_user.id %}
+                  <form method="post" data-confirm="¿Quitar la verificación en dos pasos de {{ u.username }}? Podrá entrar solo con su contraseña.">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                    <input type="hidden" name="action" value="reset_totp">
+                    <input type="hidden" name="user_id" value="{{ u.id }}">
+                    <button type="submit" class="btn btn-small btn-ghost">Quitar dos pasos</button>
+                  </form>
+                {% endif %}
                 {% if not u.is_admin %}
-                  <form method="post" data-confirm="¿Eliminar a {{ u.username }}? Se borrarán también sus archivos.">
+                  <form method="post" data-confirm="¿Eliminar a {{ u.username }}? {% if dias_papelera %}Sus archivos irán a la papelera, y solo un administrador podrá recuperarlos.{% else %}Se borrarán también sus archivos.{% endif %}">
                     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                     <input type="hidden" name="action" value="delete_user">
                     <input type="hidden" name="user_id" value="{{ u.id }}">

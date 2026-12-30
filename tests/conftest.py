@@ -65,6 +65,7 @@ AJUSTES_POR_TEST = (
     "MASTER_KEY",
     "SHARE_LINKS_ENABLED",
     "EDIT_MAX_KB",
+    "TRASH_DAYS", "BACKUP_DIR", "BACKUP_EVERY_HOURS", "BACKUP_KEEP",
 )
 
 
@@ -126,3 +127,27 @@ def subir(cliente, nombre, contenido=b"contenido", visibility="private_me",
         "/upload", data=datos, content_type="multipart/form-data",
         follow_redirects=False, **extra
     )
+
+
+def consultar(modulo, sql, *args):
+    """Filas de una consulta suelta, confirmando si escribe."""
+    db = modulo.conectar(modulo.DB_PATH)
+    try:
+        filas = db.execute(sql, args).fetchall()
+        db.commit()
+        return filas
+    finally:
+        db.close()
+
+
+@pytest.fixture
+def personas(modulo):
+    """Clientes con sesión de ana, luis y root (administración), y uno anónimo."""
+    clientes = {"anonimo": modulo.app.test_client()}
+    for nombre in ("ana", "luis"):
+        crear_usuario(modulo, nombre, "contrasena-larga")
+    for nombre, clave in (("ana", "contrasena-larga"), ("luis", "contrasena-larga"),
+                          ("root", "contrasena-de-instalacion")):
+        clientes[nombre] = modulo.app.test_client()
+        entrar(clientes[nombre], nombre, clave)
+    return clientes

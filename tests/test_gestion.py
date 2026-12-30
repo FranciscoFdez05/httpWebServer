@@ -217,7 +217,8 @@ def test_el_autor_borra_su_archivo(modulo, ana):
 
     assert ana.post("/delete/1").status_code == 302
     assert _fila(modulo) is None
-    assert not os.path.exists(ruta)
+    # Sigue en el disco: está en la papelera (ver test_papelera.py).
+    assert os.path.exists(ruta)
 
 
 def test_otro_usuario_no_borra_y_el_admin_si(modulo, ana, bea, root):
@@ -434,7 +435,6 @@ def test_lote_borra_solo_lo_propio(modulo, ana, bea):
     assert "Se omitieron 2" in texto
     assert _fila(modulo, 1) is None and _fila(modulo, 3) is None
     assert _fila(modulo, 2) is not None
-    assert len(os.listdir(modulo.UPLOAD_DIR)) == 1
 
 
 def test_lote_admin_actua_sobre_todo(modulo, ana, bea, root):

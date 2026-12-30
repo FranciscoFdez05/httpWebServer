@@ -394,7 +394,7 @@
     const pintar = function () {
       const n = marcadas().length;
       form.classList.toggle('hidden', n === 0);
-      carpeta.classList.toggle('hidden', accion.value !== 'move');
+      if (accion) carpeta.classList.toggle('hidden', accion.value !== 'move');
       cuenta.textContent = n + (n === 1 ? ' seleccionado' : ' seleccionados');
       if (todos) {
         const vis = visibles();
@@ -405,7 +405,8 @@
     };
 
     casillas.forEach(function (c) { c.addEventListener('change', pintar); });
-    accion.addEventListener('change', pintar);
+    // Quien no puede gestionar ninguno solo tiene el botón del ZIP.
+    if (accion) accion.addEventListener('change', pintar);
     if (todos) {
       todos.addEventListener('change', function () {
         visibles().forEach(function (c) { c.checked = todos.checked; });
@@ -424,11 +425,14 @@
     }
 
     form.addEventListener('submit', function (e) {
+      if (!accion || (e.submitter && e.submitter.hasAttribute('data-sin-confirmar'))) return;
       const n = marcadas().length;
       // Mover se deshace moviendo otra vez: no hace falta confirmarlo.
       if (n && accion.value === 'move') return;
       const textos = {
-        'delete': '¿Eliminar ' + n + ' archivo(s)? No se puede deshacer.',
+        'delete': form.dataset.papelera
+          ? '¿Mover ' + n + ' archivo(s) a la papelera? Se podrán recuperar durante ' + form.dataset.papelera + ' días.'
+          : '¿Eliminar ' + n + ' archivo(s)? No se puede deshacer.',
         'public': '¿Hacer públicos ' + n + ' archivo(s)? Cualquiera podrá descargarlos sin iniciar sesión.',
         'private': '¿Hacer privados ' + n + ' archivo(s)? Se revocarán los enlaces QR de los que eran públicos.'
       };
@@ -531,19 +535,52 @@
     });
   }
 
+  // Barra de progreso compartida por las dos formas de subir. Enseña la
+  // velocidad de los últimos segundos, no la media desde el principio: al
+  // empezar, el navegador vuelca de golpe unos megas en el búfer del socket y
+  // los da por "enviados", así que la media arranca disparada y luego baja
+  // durante toda la subida, como si el servidor fuera frenando.
+  function crearProgreso() {
+    const VENTANA_MS = 5000;
+    const caja = document.getElementById('upload-progress');
+    const fill = document.getElementById('upload-progress-fill');
+    const pctLabel = document.getElementById('upload-progress-pct');
+    const speedLabel = document.getElementById('upload-progress-speed');
+    const etaLabel = document.getElementById('upload-progress-eta');
+    let muestras = [];
+    caja.classList.remove('hidden');
+    return {
+      // Tras un corte o al reanudar: lo que ya estaba no cuenta como velocidad.
+      reiniciar: function () { muestras = []; },
+      mensaje: function (texto) {
+        speedLabel.textContent = '';
+        etaLabel.textContent = texto;
+      },
+      pintar: function (enviado, total) {
+        const ahora = Date.now();
+        muestras.push({ t: ahora, enviado: enviado });
+        while (muestras.length > 2 && ahora - muestras[0].t > VENTANA_MS) muestras.shift();
+        const primera = muestras[0];
+        const segundos = (ahora - primera.t) / 1000;
+        const speed = segundos > 0 ? (enviado - primera.enviado) / segundos : 0;
+        const pct = total > 0 ? (enviado / total) * 100 : 100;
+        const eta = speed > 0 ? (total - enviado) / speed : Infinity;
+        fill.style.width = pct.toFixed(1) + '%';
+        pctLabel.textContent = pct.toFixed(0) + '% (' + formatBytes(enviado) + ' / ' + formatBytes(total) + ')';
+        speedLabel.textContent = speed > 0 ? formatBytes(speed) + '/s' : '';
+        etaLabel.textContent = pct >= 100 ? 'Finalizando…' : 'Tiempo estimado: ' + formatTime(eta);
+      }
+    };
+  }
+
+  // Envío del formulario en una sola petición: lo usan los enlaces para recibir
+  // archivos, donde quien sube no tiene cuenta a la que ligar una subida a medias.
   function prepararSubida(form) {
     form.addEventListener('submit', function (e) {
       e.preventDefault();
-
-      const progressBox = document.getElementById('upload-progress');
-      const fill = document.getElementById('upload-progress-fill');
-      const pctLabel = document.getElementById('upload-progress-pct');
-      const speedLabel = document.getElementById('upload-progress-speed');
-      const etaLabel = document.getElementById('upload-progress-eta');
-      const submitBtn = document.getElementById('upload-btn');
-
-      progressBox.classList.remove('hidden');
-      submitBtn.disabled = true;
+      const boton = document.getElementById('upload-btn');
+      const progreso = crearProgreso();
+      boton.disabled = true;
 
       const formData = new FormData(form);
       const xhr = new XMLHttpRequest();
@@ -551,57 +588,173 @@
       // escrito evita que alguien "arregle" una subida larga poniendo aquí un
       // número. El servidor tampoco corta (gunicorn arranca con --timeout 0).
       xhr.timeout = 0;
-
-      // Velocidad de los últimos segundos, no la media desde el principio.
-      // Al empezar, el navegador vuelca de golpe unos megas en el búfer del
-      // socket y los da por "enviados": la media arranca disparada y luego
-      // baja durante toda la subida, lo que se lee como que el servidor va
-      // frenando cuando en realidad es el contador el que se está corrigiendo.
-      const VENTANA_MS = 5000;
-      const muestras = [{ t: Date.now(), loaded: 0 }];
-
       xhr.upload.addEventListener('progress', function (evt) {
-        if (!evt.lengthComputable) return;
-
-        const ahora = Date.now();
-        muestras.push({ t: ahora, loaded: evt.loaded });
-        while (muestras.length > 2 && ahora - muestras[0].t > VENTANA_MS) {
-          muestras.shift();
-        }
-
-        const primera = muestras[0];
-        const segundos = (ahora - primera.t) / 1000;
-        const speed = segundos > 0 ? (evt.loaded - primera.loaded) / segundos : 0;
-        const pct = (evt.loaded / evt.total) * 100;
-        const eta = speed > 0 ? (evt.total - evt.loaded) / speed : Infinity;
-
-        fill.style.width = pct.toFixed(1) + '%';
-        pctLabel.textContent = pct.toFixed(0) + '% (' + formatBytes(evt.loaded) + ' / ' + formatBytes(evt.total) + ')';
-        speedLabel.textContent = speed > 0 ? formatBytes(speed) + '/s' : '';
-        etaLabel.textContent = pct >= 100 ? 'Finalizando…' : 'Tiempo estimado: ' + formatTime(eta);
+        if (evt.lengthComputable) progreso.pintar(evt.loaded, evt.total);
       });
-
       xhr.addEventListener('load', function () {
         if (xhr.status >= 200 && xhr.status < 400) {
-          window.location.href = xhr.responseURL || form.dataset.doneUrl || '/';
+          window.location.href = JSON.parse(xhr.responseText).url;
           return;
         }
-        submitBtn.disabled = false;
+        boton.disabled = false;
         // 413 es el rechazo por tamaño del propio servidor: merece un mensaje
         // concreto, porque "error al subir" tras diez minutos de barra no dice
         // nada de qué hacer a continuación.
-        etaLabel.textContent = xhr.status === 413
+        progreso.mensaje(xhr.status === 413
           ? 'El archivo supera el límite de subida del servidor.'
-          : 'Error al subir el archivo (código ' + xhr.status + ').';
+          : 'Error al subir el archivo (código ' + xhr.status + ').');
       });
-
       xhr.addEventListener('error', function () {
-        submitBtn.disabled = false;
-        etaLabel.textContent = 'Error de red durante la subida.';
+        boton.disabled = false;
+        progreso.mensaje('Error de red durante la subida.');
       });
-
-      xhr.open('POST', form.action || window.location.href, true);
+      xhr.open('POST', form.action, true);
+      xhr.setRequestHeader('X-Requested-With', 'XMLHttpRequest');
       xhr.send(formData);
+    });
+  }
+
+  // ── Subida por trozos, que sobrevive a los cortes ──────────────────────────
+  // Protocolo en subidas.py. Repetir cualquier paso es seguro, así que ante un
+  // fallo de red se espera, se pregunta por dónde iba y se continúa.
+  const ESPERAS_REINTENTO_S = [1, 2, 5, 10, 20, 30];
+
+  function esperar(segundos) {
+    return new Promise(function (listo) { setTimeout(listo, segundos * 1000); });
+  }
+
+  // Una petición a la API de subidas. Rechaza con `definitivo` cuando el
+  // servidor ha contestado que no: reintentar daría lo mismo.
+  function pedirSubida(metodo, url, cuerpo, alAvanzar) {
+    return new Promise(function (listo, fallo) {
+      const xhr = new XMLHttpRequest();
+      xhr.open(metodo, url, true);
+      xhr.setRequestHeader('X-CSRFToken', tokenCsrf());
+      if (!(cuerpo instanceof Blob)) xhr.setRequestHeader('Content-Type', 'application/json');
+      else xhr.setRequestHeader('Content-Type', 'application/octet-stream');
+      if (alAvanzar) {
+        xhr.upload.addEventListener('progress', function (evt) { alAvanzar(evt.loaded); });
+      }
+      xhr.addEventListener('error', function () { fallo(new Error('Sin conexión')); });
+      xhr.addEventListener('load', function () {
+        let datos = null;
+        try { datos = JSON.parse(xhr.responseText); } catch (err) { /* no es de la API */ }
+        if (xhr.status >= 200 && xhr.status < 300 && datos) {
+          listo(datos);
+          return;
+        }
+        const error = new Error((datos && datos.error) || (xhr.status < 400
+          ? 'La sesión ha caducado. Vuelve a entrar y elige el mismo archivo para continuar.'
+          : 'Error al subir el archivo (código ' + xhr.status + ').'));
+        // 502-504 los da el proxy mientras la aplicación se reinicia, y 409 es
+        // que lo recibido no llega a donde creíamos: se vuelve a preguntar.
+        error.definitivo = [409, 502, 503, 504].indexOf(xhr.status) === -1;
+        fallo(error);
+      });
+      xhr.send(cuerpo instanceof Blob ? cuerpo : (cuerpo ? JSON.stringify(cuerpo) : null));
+    });
+  }
+
+  function prepararSubidaPorTrozos(form) {
+    const boton = document.getElementById('upload-btn');
+    const claveDe = function (f) { return f.name + '|' + f.size + '|' + f.lastModified; };
+    // Lo ya subido en esta página: si el tercero falla y se vuelve a pulsar,
+    // los dos primeros no se duplican.
+    const hechos = new Set();
+    let subiendo = false;
+
+    window.addEventListener('beforeunload', function (e) {
+      if (subiendo) e.preventDefault();
+    });
+
+    // Repite `paso` hasta que salga o el servidor diga que no.
+    const insistir = async function (paso, progreso) {
+      for (let intento = 0; ; intento++) {
+        try {
+          return await paso(intento);
+        } catch (error) {
+          if (error.definitivo) throw error;
+          const segundos = ESPERAS_REINTENTO_S[Math.min(intento, ESPERAS_REINTENTO_S.length - 1)];
+          progreso.mensaje('Conexión interrumpida. Reintentando…');
+          await esperar(segundos);
+          progreso.reiniciar();
+        }
+      }
+    };
+
+    const subirUno = async function (archivo, ajustes, progreso, previos, total, cierre) {
+      const base = form.dataset.urlSubidas;
+      const abierta = await insistir(function () {
+        return pedirSubida('POST', base, Object.assign({
+          nombre: archivo.name, tamano: archivo.size, huella: claveDe(archivo)
+        }, ajustes));
+      }, progreso);
+      const url = base + '/' + abierta.id;
+      let recibido = abierta.recibido;
+      progreso.reiniciar();
+      progreso.pintar(previos + recibido, total);
+
+      while (recibido < archivo.size) {
+        recibido = await insistir(async function (intento) {
+          // Tras un fallo no se sabe cuánto llegó: lo dice el servidor.
+          if (intento > 0) recibido = (await pedirSubida('GET', url)).recibido;
+          if (recibido >= archivo.size) return recibido;
+          const trozo = archivo.slice(recibido, recibido + abierta.trozo);
+          const desde = recibido;
+          const datos = await pedirSubida('PATCH', url + '?desde=' + desde, trozo, function (n) {
+            progreso.pintar(previos + desde + n, total);
+          });
+          return datos.recibido;
+        }, progreso);
+      }
+
+      // Cifrar un archivo grande lleva su tiempo. Si la conexión se corta
+      // mientras tanto, el servidor sigue y aquí solo hay que volver a preguntar.
+      let fin;
+      do {
+        fin = await insistir(function () { return pedirSubida('POST', url + '/terminar' + cierre); }, progreso);
+        if (fin.estado !== 'hecha') {
+          progreso.mensaje('Finalizando…');
+          await esperar(3);
+        }
+      } while (fin.estado !== 'hecha');
+      return fin.url;
+    };
+
+    form.addEventListener('submit', async function (e) {
+      e.preventDefault();
+      const archivos = Array.from(document.getElementById('file-input').files);
+      const pendientes = archivos.filter(function (f) { return !hechos.has(claveDe(f)); });
+      const datos = new FormData(form);
+      const ajustes = {
+        visibilidad: datos.get('visibility'),
+        compartidos: datos.getAll('shared_users'),
+        carpeta: datos.get('carpeta') || ''
+      };
+      const total = pendientes.reduce(function (suma, f) { return suma + f.size; }, 0);
+      const progreso = crearProgreso();
+      let previos = 0;
+      let destino = '/';
+      let actual = null;
+      boton.disabled = true;
+      subiendo = true;
+      try {
+        for (let i = 0; i < pendientes.length; i++) {
+          actual = pendientes[i];
+          // El último lleva el recuento, para el aviso de la página siguiente.
+          const cierre = i === pendientes.length - 1 ? '?total=' + archivos.length : '';
+          destino = await subirUno(actual, ajustes, progreso, previos, total, cierre);
+          hechos.add(claveDe(actual));
+          previos += actual.size;
+        }
+        subiendo = false;
+        window.location.href = destino;
+      } catch (error) {
+        subiendo = false;
+        boton.disabled = false;
+        const texto = error.message;
+        progreso.mensaje(texto.indexOf('«') === -1 && actual ? actual.name + ': ' + texto : texto);
+      }
     });
   }
 
@@ -653,10 +806,8 @@
   // y el arranque de TCP y el primer byte pesaban tanto que en local salían
   // cifras absurdas (3 Mbps de descarga contra 600 de subida).
   //
-  // Un solo flujo, no varios en paralelo: en Docker la app corre en gunicorn
-  // con dos workers síncronos, y dos flujos los ocuparían los dos durante 20 s,
-  // dejando el servidor sin atender a nadie más. Dentro de una LAN un flujo
-  // TCP llena el enlace de sobra.
+  // Un solo flujo, no varios en paralelo: dentro de una LAN un flujo TCP llena
+  // el enlace de sobra, y más solo quitarían sitio a los demás.
   const SEGUNDOS_FASE = 10;
   // El primer tramo de cada fase no cuenta para el resultado: ahí TCP todavía
   // está abriendo la ventana y el tamaño de las peticiones aún se está ajustando.
@@ -2021,7 +2172,10 @@
     if (lote) iniciarLote(lote);
 
     const uploadForm = document.getElementById('upload-form');
-    if (uploadForm) prepararSubida(uploadForm);
+    if (uploadForm) prepararSubidaPorTrozos(uploadForm);
+
+    const envioForm = document.getElementById('enlace-subida-form');
+    if (envioForm) prepararSubida(envioForm);
 
     const comprobacion = document.getElementById('comprobacion-aparato');
     if (comprobacion) comprobarAparato(comprobacion);

@@ -6,54 +6,7 @@
     <p class="hint">{{ file.original_name }} · {{ human_size(file.size_bytes) }}</p>
 
     <div class="enlace-rejilla">
-    {% if nuevo %}
-      {# El token en claro solo existe en esta respuesta: al recargar o volver
-         a la página ya no se puede enseñar este QR. #}
-      <section class="form-box form-box-wide enlace-nuevo">
-        <h2>Enlace creado</h2>
-        {% if nuevo.opciones %}
-          {% if nuevo.opciones | length > 1 %}
-            <label>Dirección del servidor dentro del QR
-              <select id="enlace-origen">
-                {% for o in nuevo.opciones %}
-                  <option value="{{ loop.index0 }}">{{ o.origen }}</option>
-                {% endfor %}
-              </select>
-            </label>
-          {% endif %}
-          {% for o in nuevo.opciones %}
-            <div class="qr-bloque{% if not loop.first %} hidden{% endif %}" data-enlace-opcion="{{ loop.index0 }}">
-              <img class="qr" src="{{ o.qr }}" width="222" height="222"
-                   alt="Código QR del enlace de descarga">
-              <div>
-                <p class="hint">
-                  Escanéalo con el móvil. Funciona sin iniciar sesión hasta
-                  <time datetime="{{ nuevo.expira }}" data-hora-local>{{ nuevo.expira[:16].replace('T', ' ') }} UTC</time>.
-                </p>
-                <div class="enlace-copiar">
-                  <input type="text" readonly value="{{ o.url }}" id="enlace-url-{{ loop.index0 }}"
-                         aria-label="Enlace de descarga" spellcheck="false">
-                  <button type="button" class="btn btn-small" data-action="copiar-enlace"
-                          data-campo="enlace-url-{{ loop.index0 }}">Copiar</button>
-                </div>
-              </div>
-            </div>
-          {% endfor %}
-          <p class="hint">
-            Este QR no se puede volver a mostrar: el servidor no guarda el enlace,
-            solo una huella para reconocerlo. Si lo pierdes, revócalo y crea otro.
-            Quien tenga el enlace puede descargar el archivo: compártelo solo con
-            quien deba tenerlo.
-          </p>
-        {% else %}
-          <p class="hint">
-            No se ha podido averiguar una dirección del servidor que funcione desde
-            otro aparato. Abre esta página por la IP de la red local del servidor
-            y crea el enlace de nuevo.
-          </p>
-        {% endif %}
-      </section>
-    {% endif %}
+    {% include "_enlace_nuevo.html" %}
 
     <form method="post" class="form-box form-box-wide">
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
@@ -65,7 +18,14 @@
           {% endfor %}
         </select>
       </label>
+      <label>Contraseña (opcional)
+        <input type="password" name="clave" minlength="{{ clave_minima }}" autocomplete="new-password">
+      </label>
+      <label>Máximo de descargas (opcional)
+        <input type="number" name="maximo" min="1" max="{{ usos_maximos }}" placeholder="Sin límite">
+      </label>
       <p class="hint">
+        Con un máximo no hay vista previa, y una descarga cortada también cuenta.
         Se revoca solo si borras el archivo o si le quitas el acceso a alguien
         desde Permisos.
       </p>
@@ -78,7 +38,7 @@
         <div class="table-wrap table-plain">
           <table class="file-table">
             <thead>
-              <tr><th>Creado</th><th>Por</th><th>Caduca</th><th></th></tr>
+              <tr><th>Creado</th><th>Por</th><th>Caduca</th><th>Descargas</th><th></th></tr>
             </thead>
             <tbody>
               {% for e in vigentes %}
@@ -86,6 +46,7 @@
                   <td><time datetime="{{ e.created_at }}" data-hora-local>{{ e.created_at[:16].replace('T', ' ') }} UTC</time></td>
                   <td>{{ e.creator_name or '(cuenta borrada)' }}</td>
                   <td><time datetime="{{ e.expires_at }}" data-hora-local>{{ e.expires_at[:16].replace('T', ' ') }} UTC</time></td>
+                  <td>{{ e.uses }}{% if e.max_uses %} de {{ e.max_uses }}{% endif %}{% if e.password_hash %} · con contraseña{% endif %}</td>
                   <td class="actions">
                     <form method="post" action="{{ url_for('revocarEnlace', file_id=file.id, link_id=e.id) }}"
                           data-confirm="¿Revocar este enlace? Dejará de funcionar al momento.">

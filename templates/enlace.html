@@ -11,7 +11,7 @@
       </p>
       <div class="enlace-acciones">
         <a class="btn" href="{{ url_for('enlaceDescargar', token=token) }}">Descargar</a>
-        {% if is_previewable(file.mime_type) %}
+        {% if file.link_max_uses is none and is_previewable(file.mime_type) %}
           <a class="btn btn-small" href="{{ url_for('enlaceVer', token=token) }}"
              target="_blank" rel="noopener">Ver en el navegador</a>
         {% endif %}

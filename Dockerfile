@@ -9,7 +9,19 @@ RUN apt-get update     && apt-get install -y --no-install-recommends libimage-ex
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
-COPY app.py accesos.py actualizacion.py ajustes.py carpetas.py cifrado.py enlaces.py estado.py gestion.py metadatos.py novedades.py qr.py tls.py healthcheck.py config.ini ./
+# Avisos de licencia de lo que va dentro de la imagen. Salen de los propios
+# paquetes instalados, así que no se quedan atrás al cambiar una versión.
+RUN { \
+        echo "Avisos de licencia de terceros incluidos en esta imagen."; \
+        echo "Los de los paquetes de Debian (ExifTool, Perl...) están en /usr/share/doc/*/copyright."; \
+        find /usr/local/lib/python3.12/LICENSE.txt /usr/local/lib/python3.12/site-packages/*.dist-info -type f \
+            \( -iname "*licen[sc]e*" -o -iname "copying*" -o -iname "notice*" -o -iname "copyright*" \) \
+            | sort | while IFS= read -r f; do \
+                printf '\n===== %s =====\n\n' "${f#/usr/local/lib/python3.12/}"; cat "$f"; \
+            done; \
+    } > THIRD-PARTY-NOTICES.txt
+
+COPY app.py accesos.py actualizacion.py ajustes.py carpetas.py cifrado.py copias.py doblefactor.py empaquetado.py enlaces.py estado.py gestion.py mantenimiento.py metadatos.py novedades.py papelera.py qr.py subidas.py tls.py healthcheck.py config.ini ./
 COPY templates/ templates/
 COPY static/ static/
 COPY docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
@@ -25,11 +37,13 @@ COPY docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
 RUN chmod +x /usr/local/bin/docker-entrypoint.sh \
     && groupadd -g 1000 appuser \
     && useradd -u 1000 -g appuser -M -s /usr/sbin/nologin appuser \
-    && mkdir -p /data/uploads /data/tls \
-    && chown -R appuser:appuser /data /app \
-    && chmod 700 /data/tls
+    && mkdir -p /data/uploads /data/tls /copias \
+    && chown -R appuser:appuser /data /app /copias \
+    && chmod 700 /data/tls /copias
 
 ENV DATA_DIR=/data
+# Otro volumen, para poder ponerlo en otro disco (ver docker-compose.yml).
+ENV BACKUP_DIR=/copias
 
 USER appuser
 

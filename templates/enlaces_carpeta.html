@@ -1,0 +1,75 @@
+{% extends "base.html" %}
+{% block title %}Enlaces de carpeta{% endblock %}
+{% block content %}
+  <div class="page-centered">
+    <h1>Enlaces de la carpeta</h1>
+    <p class="hint">{{ carpeta.name }}</p>
+
+    <div class="enlace-rejilla">
+    {% include "_enlace_nuevo.html" %}
+
+    <form method="post" class="form-box form-box-wide">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <h2>{% if nuevo %}Crear otro enlace{% else %}Crear un enlace{% endif %}</h2>
+      <fieldset>
+        <legend>Para qué</legend>
+        <label class="radio"><input type="radio" name="tipo" value="descarga" checked>
+          Descargar la carpeta</label>
+        <label class="radio"><input type="radio" name="tipo" value="subida">
+          Que me envíen archivos, sin ver lo que hay</label>
+      </fieldset>
+      <label>Caduca a los
+        <select name="caducidad">
+          {% for clave, etiqueta in caducidades.items() %}
+            <option value="{{ clave }}" {% if clave == caducidad_por_defecto %}selected{% endif %}>{{ etiqueta }}</option>
+          {% endfor %}
+        </select>
+      </label>
+      <label>Contraseña (opcional)
+        <input type="password" name="clave" minlength="{{ clave_minima }}" autocomplete="new-password">
+      </label>
+      <label>Máximo de descargas, o de archivos que se pueden enviar (opcional)
+        <input type="number" name="maximo" min="1" max="{{ usos_maximos }}" placeholder="Sin límite">
+      </label>
+      <p class="hint">
+        El de descarga incluye los archivos privados de la carpeta y los que metas en ella
+        mientras siga vigente. Se revoca solo si restringes el acceso a alguno.
+        {% if not current_user.is_admin %}Los que sean de otra persona no se incluyen.{% endif %}
+      </p>
+      <button type="submit" class="btn">Crear enlace y QR</button>
+    </form>
+
+    <section class="form-box form-box-wide">
+      <h2>Enlaces vigentes</h2>
+      {% if vigentes %}
+        <div class="table-wrap table-plain">
+          <table class="file-table">
+            <thead><tr><th>Para</th><th>Por</th><th>Caduca</th><th>Usos</th><th></th></tr></thead>
+            <tbody>
+              {% for e in vigentes %}
+                <tr>
+                  <td>{{ 'Descargar' if e.kind == 'descarga' else 'Enviar archivos' }}</td>
+                  <td>{{ e.creator_name }}</td>
+                  <td><time datetime="{{ e.expires_at }}" data-hora-local>{{ e.expires_at[:16].replace('T', ' ') }} UTC</time></td>
+                  <td>{{ e.uses }}{% if e.max_uses %} de {{ e.max_uses }}{% endif %}{% if e.password_hash %} · con contraseña{% endif %}</td>
+                  <td class="actions">
+                    <form method="post" action="{{ url_for('revocarEnlaceCarpeta', folder_id=carpeta.id, link_id=e.id) }}"
+                          data-confirm="¿Revocar este enlace? Dejará de funcionar al momento.">
+                      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                      <button type="submit" class="btn btn-small btn-danger">Revocar</button>
+                    </form>
+                  </td>
+                </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      {% else %}
+        <p class="hint">Esta carpeta no tiene ningún enlace vigente.</p>
+      {% endif %}
+    </section>
+
+    <a class="btn btn-volver" href="{{ url_de_carpeta(carpeta.id) }}">Volver a la carpeta</a>
+    </div>
+  </div>
+{% endblock %}

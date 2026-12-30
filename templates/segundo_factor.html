@@ -1,0 +1,64 @@
+{% extends "panel.html" %}
+{% block title %}Verificación en dos pasos{% endblock %}
+{% block panel_content %}
+  <h1 class="panel-title">Verificación en dos pasos</h1>
+  <section class="card">
+    <div class="card-head">
+      <div class="card-title">
+        <div>
+          <h2>Código de una aplicación</h2>
+          <p class="card-desc">Al entrar se pide, además de la contraseña, un código del móvil.</p>
+        </div>
+      </div>
+      {% if current_user.tiene_segundo_factor %}
+        <span class="badge badge-public">Activa</span>
+      {% else %}
+        <span class="badge badge-private">Desactivada</span>
+      {% endif %}
+    </div>
+    <div class="card-body">
+      {% if codigos %}
+        <p>Activada. Guarda estos códigos de recuperación en un sitio seguro: cada uno sirve
+          una vez para entrar si pierdes el móvil, y <strong>no se volverán a mostrar</strong>.</p>
+        <ul class="codigos-recuperacion">
+          {% for c in codigos %}<li><code>{{ c }}</code></li>{% endfor %}
+        </ul>
+        <div class="card-actions">
+          <a class="btn" href="{{ url_for('segundoFactor') }}">Ya los he guardado</a>
+        </div>
+      {% elif current_user.tiene_segundo_factor %}
+        <p class="hint">Te quedan {{ restantes }} códigos de recuperación. Para generar otros,
+          desactívala y vuelve a activarla.</p>
+        <form method="post" class="form-box form-plain">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <input type="hidden" name="accion" value="desactivar">
+          <label>Contraseña actual
+            <input type="password" name="current_password" required autocomplete="current-password">
+          </label>
+          <button type="submit" class="btn btn-danger">Desactivar</button>
+        </form>
+      {% elif alta %}
+        <p>1. Escanea el código con una aplicación como Google Authenticator, Aegis o 1Password.</p>
+        <img class="qr" src="{{ alta.qr }}" width="222" height="222" alt="Código QR para la aplicación de verificación">
+        <p class="hint">¿No puedes escanearlo? Escribe esta clave: <code class="clave-totp">{{ alta.secreto }}</code></p>
+        <form method="post" class="form-box form-plain">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <input type="hidden" name="accion" value="activar">
+          <label>2. Escribe el código que aparece
+            <input type="text" name="codigo" inputmode="numeric" autocomplete="one-time-code" maxlength="10" required>
+          </label>
+          <button type="submit" class="btn">Activar</button>
+        </form>
+      {% else %}
+        <form method="post" class="form-box form-plain">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <input type="hidden" name="accion" value="preparar">
+          <label>Contraseña actual
+            <input type="password" name="current_password" required autocomplete="current-password">
+          </label>
+          <button type="submit" class="btn">Empezar</button>
+        </form>
+      {% endif %}
+    </div>
+  </section>
+{% endblock %}

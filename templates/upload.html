@@ -4,12 +4,14 @@
   <div class="page-centered">
     <h1>Subir archivo</h1>
     <form method="post" enctype="multipart/form-data" class="form-box form-box-wide"
-          id="upload-form" data-done-url="{{ url_for('index') }}">
+          id="upload-form" data-url-subidas="{{ url_for('abrirSubida') }}">
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
       <label>Archivos
         <input type="file" name="files" id="file-input" multiple required>
       </label>
       <ul id="file-list" class="file-list"></ul>
+      <p class="hint">Si la conexión se corta, la subida continúa sola. Y si cierras la página,
+        vuelve a elegir el mismo archivo antes de 24 horas y sigue por donde iba.</p>
 
       {% if carpetas_destino %}
         <label>Carpeta

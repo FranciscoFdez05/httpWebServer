@@ -167,6 +167,25 @@ def test_el_volumen_de_datos_no_lo_puede_borrar_compose():
         )
 
 
+def test_gunicorn_atiende_con_hilos():
+    """Con los workers síncronos de serie, dos transferencias largas dejaban la
+    web entera sin responder, incluido /api/health."""
+    raiz = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    with open(os.path.join(raiz, "docker-entrypoint.sh"), encoding="utf-8") as f:
+        arranque = f.read()
+    assert "--worker-class gthread" in arranque
+    assert "python mantenimiento.py" in arranque
+
+
+def test_el_limite_de_subida_no_se_mezcla_entre_peticiones(crear_app):
+    """Con hilos se atienden a la vez una petición de la LAN y otra de fuera."""
+    modulo = crear_app(MAX_UPLOAD_MB=1)
+    with modulo.app.test_request_context(environ_base={"REMOTE_ADDR": "203.0.113.9"}) as fuera:
+        with modulo.app.test_request_context(environ_base={"REMOTE_ADDR": "192.168.1.9"}) as lan:
+            assert lan.request.max_content_length is None
+            assert fuera.request.max_content_length == 1024 * 1024
+
+
 def test_la_imagen_incluye_todos_los_modulos_locales():
     """Un módulo que app.py importa pero que el Dockerfile no copia hace que el
     contenedor muera al arrancar con un ImportError. En local no se nota,

@@ -49,12 +49,14 @@ ACCION_SUBIDA = "subida"
 ACCION_REEMPLAZO = "reemplazo"
 ACCION_DESCARGA = "descarga"
 ACCION_DESCARGA_ENLACE = "descarga_enlace"
+ACCION_SUBIDA_ENLACE = "subida_enlace"
 
 ETIQUETAS_ACCION = {
     ACCION_SUBIDA: "Subida",
     ACCION_REEMPLAZO: "Reemplazo",
     ACCION_DESCARGA: "Descarga",
     ACCION_DESCARGA_ENLACE: "Descarga (enlace QR)",
+    ACCION_SUBIDA_ENLACE: "Subida (enlace)",
 }
 
 ESQUEMA = """

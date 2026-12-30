@@ -1,117 +1,96 @@
-# httpWebServer
+<p align="center">
+	<a href="README.md"><img src="https://img.shields.io/badge/Espa%C3%B1ol-238636?style=for-the-badge" alt="Español (idioma actual)" /></a>
+	<a href="README.en.md"><img src="https://img.shields.io/badge/English-30363D?style=for-the-badge" alt="Read in English" /></a>
+</p>
 
----
-Servidor web para compartir archivos en tu red local: subes, decides quién puede
-ver cada archivo (solo tú, usuarios concretos o cualquiera) y lo levantas entero
-con un solo comando gracias a Docker.
+<p align="center">
+	<img src="static/favicon.svg" alt="Logo de httpWebServer" width="140" />
+</p>
 
-![Vista principal: listado de archivos con su visibilidad y acciones](img/mainMenu.png)
+<h1 align="center">httpWebServer</h1>
+
+<p align="center">
+	<a href="https://github.com/FranciscoFdez05/httpWebServer/releases/latest"><img src="https://img.shields.io/badge/versi%C3%B3n-2.4.0-3DDC97" alt="Versión 2.4.0" /></a>
+	<a href="https://github.com/FranciscoFdez05/httpWebServer/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/FranciscoFdez05/httpWebServer/ci.yml?branch=main&label=CI&logo=github" alt="Estado de la CI en la rama main" /></a>
+	<a href="LICENSE"><img src="https://img.shields.io/badge/licencia-MIT-blue" alt="Licencia MIT" /></a>
+</p>
+
+<p align="center">
+	<img src="https://img.shields.io/badge/Linux-compatible-E95420" alt="Compatible con Linux" />
+	<img src="https://img.shields.io/badge/arquitectura-x64%20%7C%20ARM64-6E7681" alt="Imagen para x64 y ARM64" />
+	<img src="https://img.shields.io/badge/Python-3.12-3776AB" alt="Python 3.12" />
+	<img src="https://img.shields.io/badge/Docker-Compose-2496ED" alt="Docker Compose" />
+	<img src="https://img.shields.io/badge/Caddy-2.11.7-1F88C0" alt="Caddy 2.11.7" />
+</p>
+
+Servidor web para compartir archivos en tu red local: subes, decides quién puede ver cada archivo y lo descargas desde cualquier navegador. Está pensado para quien quiere su propio servidor en casa o en una oficina pequeña, y se levanta con un solo comando gracias a Docker.
+
+<p align="center">
+	<img src="assets/preview.png" alt="Ventana principal de httpWebServer" width="840" />
+</p>
 
 ## ✨ Características ✨
----
 
-- 🔐 **Usuarios y sesiones**: el primer arranque te lleva a crear la cuenta de
-  administrador. Desde `/admin` das de alta más usuarios, reseteas contraseñas o
-  eliminas cuentas. Los usuarios nuevos están obligados a cambiar su contraseña
-  al entrar por primera vez.
-- 👁️ **Permisos por archivo**: público (descargable sin iniciar sesión), privado
-  solo para ti, o privado compartido con una lista concreta de usuarios. Se puede
-  cambiar en cualquier momento desde la vista de permisos.
-- **Gestión de archivos**: el autor de un archivo (y la administración)
-  puede renombrarlo, editar archivos de texto en el navegador, reemplazar su
-  contenido por una versión nueva conservando enlaces y permisos, y borrarlo.
-  Desde la lista se pueden seleccionar varios para borrarlos o hacerlos
-  públicos o privados de una vez. Todo respeta la cuota, la reserva de disco
-  y el cifrado de los archivos privados.
-- **Carpetas**: cada usuario crea las suyas y mete en ellas sus archivos, al
-  subirlos o después. La administración puede meter cualquier archivo en
-  cualquier carpeta. No cambian los permisos: quien puede ver un archivo de una
-  carpeta ve también el nombre de esta, pero no el resto de su contenido.
-- **Cifrado en disco de los archivos privados**: todo archivo privado (solo
-  para ti o compartido con usuarios concretos) se guarda cifrado con
-  AES-256-GCM y una clave propia por archivo. Quien se lleve el disco o una
-  copia de `uploads/` sin la clave maestra solo ve bytes aleatorios. Descargar,
-  previsualizar (incluido adelantar un vídeo), ver y quitar metadatos funciona
-  igual que con uno en claro. Ver [Cifrado en disco](#cifrado-en-disco).
-- 📤 **Subidas sin límite de tamaño ni de tiempo** por defecto: el tope real lo
-  pone tu disco. Se pueden subir varios archivos a la vez. Si lo expones fuera
-  de la LAN puedes poner un límite por subida y una cuota por usuario
-  (`MAX_UPLOAD_MB`, `USER_QUOTA_MB`) —y ese límite **no se aplica dentro de la
-  red local**, que es donde no protege de nada—, y el servidor reserva siempre
-  un margen de disco libre para que nadie pueda dejarlo inservible llenándolo.
-  Cada archivo se escribe en el disco una sola vez, sin el temporal intermedio
-  y la copia que hace por defecto la biblioteca web.
-- 🔍 **Vista previa en el navegador** de imágenes, PDF, audio, vídeo y texto,
-  sin tener que descargar nada. La lista de tipos permitidos es una allowlist
-  explícita, para que no se pueda ejecutar HTML o SVG malicioso.
-- 🧹 **Borrado de metadatos** de imágenes y PDFs con un clic, útil antes de
-  compartir algo públicamente.
-- **Visor de metadatos** con ExifTool para cualquier tipo de archivo (EXIF,
-  GPS, XMP, QuickTime, PDF...), agrupados y con filtro. Lo puede usar quien
-  pueda descargar el archivo.
-- **Enlace QR de descarga**: el dueño de un archivo (o el admin) crea un
-  enlace temporal (15 min, 1 h, 24 h o 7 días) y lo enseña como QR para
-  bajarlo en el móvil sin iniciar sesión y sin hacerlo público. Se puede
-  revocar, y cae solo si se borra el archivo o se le quita el acceso a alguien.
-- 🛡️ **Seguridad**: protección CSRF en todos los formularios, contraseñas
-  hasheadas con política mínima, bloqueo por intentos fallidos de login,
-  cabeceras de seguridad (CSP sin `unsafe-inline`, HSTS con un proxy TLS para
-  todo) y nombres de archivo saneados en disco.
-- 🔒 **HTTPS en la red local, gestionado desde la web**: el proyecto trae su
-  propio Caddy, con su propia autoridad certificadora. Desde *Ajustes →
-  HTTPS* se emite el certificado, se descarga la CA con las instrucciones de cada
-  sistema, se comprueba cada aparato y se activa, **sin reiniciar nada**. Caddy
-  renueva el certificado solo. El HTTP sigue siempre disponible en su puerto
-  como acceso de rescate, y un diagnóstico paso a paso dice qué falla si algo
-  falla.
-- 🔄 **Actualización con vuelta atrás**: `./docker-update.sh` actualiza, espera a
-  que la versión nueva responda y vuelve sola a la anterior si no arranca.
-- 📜 **Logs por consola**: cada petición queda registrada con IP, método, ruta,
-  código de respuesta, usuario y tiempo de proceso.
+**Archivos**
 
-## 🖥️ Requisitos
----
+- **Permisos por archivo**: público (sin iniciar sesión), solo para ti o compartido con usuarios concretos. Se cambian cuando quieras.
+- **Subidas sin límite** de tamaño ni de tiempo por defecto, de varios archivos a la vez. Si la conexión se corta, continúan por donde iban.
+- **Carpetas** para agrupar archivos sin cambiar sus permisos.
+- **Edición**: renombrar, editar texto en el navegador o subir una versión nueva conservando enlaces y permisos.
+- **Acciones en lote**: mover, borrar, hacer públicos o privados, y descargar en ZIP lo seleccionado o una carpeta entera.
+- **Papelera**: lo eliminado se recupera durante 30 días, con sus permisos y su carpeta.
+- **Vista previa** de imágenes, PDF, audio, vídeo y texto, solo de tipos seguros.
+- **Metadatos**: se ven con ExifTool (EXIF, GPS, XMP…) y se quitan de imágenes y PDF con un clic.
 
-- 🐳 **Docker** y **Docker Compose** (método recomendado). Nada más: los scripts
-  resuelven el puerto y la versión con `sed` y `awk`, sin necesitar Python en el
-  host.
+**Compartir**
 
-Si prefieres ejecutarlo sin Docker, necesitas Python 3 y las dependencias de
-[`requirements.txt`](requirements.txt) (Flask, Flask-Login, Flask-WTF, Pillow,
-pypdf, waitress y segno, que genera los QR del panel de HTTPS).
+- **Enlaces QR** temporales para bajar un archivo sin iniciar sesión, con contraseña y máximo de descargas opcionales.
+- **Enlaces de carpeta**, para descargarla o para que alguien sin cuenta te envíe archivos.
+- **Comando `wget`** listo para copiar en los archivos públicos.
 
-## 📦 Guía de instalación ⚙️
----
+**Seguridad**
 
-### 🚀 Con Docker (recomendado)
+- **Usuarios** con contraseña, verificación en dos pasos opcional y bloqueo tras varios intentos fallidos.
+- **Cifrado en disco** de los archivos privados con AES-256-GCM y una clave por archivo.
+- **HTTPS en la red local**, gestionado desde la web con un Caddy propio y sin reiniciar nada.
+- **Registro** de peticiones y de archivos por IP, y bloqueo de direcciones o redes.
+- Protección CSRF, CSP sin `unsafe-inline` y nombres de archivo saneados.
 
-```bash
-git clone https://github.com/FranciscoFdez05/httpWebServer.git
-cd httpWebServer
-chmod +x docker-up.sh   # solo la primera vez
-./docker-up.sh
-```
+**Mantenimiento**
 
-El script se encarga de todo:
+- **Copias de seguridad** completas, a otro disco si quieres, y restaurables con un comando.
+- **Actualización con vuelta atrás**, desde la web o con `./docker-update.sh`: si la versión nueva no responde, vuelve sola a la anterior.
+- **Prueba de velocidad** entre tu aparato y el servidor.
 
-1. 🔑 Crea el `.env` a partir de `.env.example` con una `SECRET_KEY` aleatoria,
-   si todavía no existe en esta máquina.
-2. 🏗️ Construye la imagen de la aplicación.
-3. 🔌 Resuelve los puertos HTTP y HTTPS (`.env`, luego lo elegido en
-   *Ajustes → Conexión y HTTPS*, luego `config.ini`: 7080 y 7443) y los exporta,
-   para que lo que publica Docker y lo que usa la app coincidan siempre.
-4. 🚀 Levanta los dos contenedores, la aplicación y su Caddy, en segundo plano.
-   La aplicación no publica ningún puerto: solo se llega a ella a través de
-   Caddy.
+## 🖥 Requisitos
 
-### 📥 Sin clonar el repositorio
+**Para usarlo con Docker (recomendado)**
 
-Cada [release](https://github.com/FranciscoFdez05/httpWebServer/releases/latest)
-trae un `.tar.gz` con lo justo para arrancar. La aplicación se descarga ya
-construida de `ghcr.io/franciscofdez05/httpwebserver`, para x86-64 y ARM de 64
-bits (Raspberry Pi 4 o 5).
+| Necesitas | Detalle |
+|---|---|
+| Servidor Linux | x64 o ARM de 64 bits (Raspberry Pi 4 o 5) |
+| Docker con Docker Compose | Tu usuario debe poder usar `docker` sin `sudo` |
+| Puertos `7080` y `7443` | HTTP y HTTPS; se pueden cambiar |
+| `git` o `curl` | `git` si clonas el repositorio; `curl` para actualizar el paquete de la release |
+| `cron` | Opcional: solo para actualizar desde la web |
 
-1. Descarga `httpwebserver-docker-X.Y.Z.tar.gz` de la última release.
+**Para ejecutarlo sin Docker o desarrollar**
+
+| Necesitas | Detalle |
+|---|---|
+| Python 3.12 | La versión de la imagen y de la CI |
+| Dependencias | `requirements.txt`; para las pruebas, `requirements-dev.txt` |
+| ExifTool | Opcional: sin él no aparece el botón **Metadatos** |
+
+Para entrar basta un navegador actual, también desde el móvil.
+
+## 📦 Guía de instalación ⚙
+
+### Con Docker, sin clonar el repositorio
+
+La aplicación se descarga ya construida de `ghcr.io/franciscofdez05/httpwebserver`.
+
+1. Descarga `httpwebserver-docker-X.Y.Z.tar.gz` de la [última release](https://github.com/FranciscoFdez05/httpWebServer/releases/latest).
 2. Descomprímelo y arranca:
 
    ```bash
@@ -120,483 +99,260 @@ bits (Raspberry Pi 4 o 5).
    ./docker-up.sh
    ```
 
-3. Para actualizar, `./docker-update.sh` en esa carpeta o el botón de la web.
-   Hace lo mismo que con el repositorio clonado (copia previa, comprobación y
-   vuelta atrás), pero descarga la última release en vez de hacer `git pull`.
-   Necesita `curl`.
+3. Abre la dirección que muestra al terminar, por ejemplo `http://192.168.1.50:7080`, y crea la cuenta de administrador.
 
-### 🔧 A mano (sin el script)
+### Con Docker, desde el código
 
 ```bash
-cp .env.example .env                                     # 1. secretos
-python3 -c "import secrets; print(secrets.token_hex(32))" # pega el valor en SECRET_KEY
-docker volume create httpWebServer                       # 2. el volumen de datos
-docker compose up -d --build                             # 3. arrancar (7080 y 7443)
+git clone https://github.com/FranciscoFdez05/httpWebServer.git
+cd httpWebServer
+./docker-up.sh
 ```
 
-Sin el script no se aplican los puertos elegidos en el panel: Compose usa los
-de `.env` o, si no hay, 7080 y 7443.
+En los dos casos, el script crea `.env` con una `SECRET_KEY` aleatoria, prepara la imagen, resuelve los puertos y levanta la aplicación y su Caddy.
 
-### 🐍 Sin Docker
+### Con Docker, sin el script
+
+```bash
+cp .env.example .env
+python3 -c "import secrets; print(secrets.token_hex(32))"   # pega el valor en SECRET_KEY
+docker volume create httpWebServer
+docker compose up -d --build
+```
+
+Así no se aplican los puertos elegidos en la web: se usan los de `.env` o, si no hay, 7080 y 7443.
+
+### Sin Docker
 
 ```bash
 pip install -r requirements.txt
 python app.py
 ```
 
-Arranca con **waitress** (multihilo, para que las subidas grandes por LAN no se
-atasquen) y muestra por consola la URL local y la de la red:
+La consola muestra la dirección local y la de la red. Los datos se guardan en `data/`, y el HTTPS no está disponible porque lo pone Caddy. El archivo `.env` solo lo lee Docker: aquí los ajustes se pasan como variables de entorno.
 
-```
-[INFO] httpWebServer: Servidor escuchando en http://0.0.0.0:7080
-[INFO] httpWebServer:   local: http://127.0.0.1:7080
-[INFO] httpWebServer:   LAN:   http://192.168.1.152:7080
-```
-
-Sin Docker no hay Caddy, así que el panel de HTTPS queda en modo informativo.
-
-## 📋 Guía de uso 🕹️
----
-
-### 🏁 Primer arranque
-
-Entra a `http://<ip-del-servidor>:<puerto>` (por defecto el puerto `7080`). Como
-todavía no hay ningún usuario, la app te redirige a `/setup` para que crees la
-cuenta de administrador. A partir de ahí ya puedes iniciar sesión.
-
-### 📂 Día a día
-
-| Quiero... | Dónde |
-| --- | --- |
-| Ver los archivos a los que tengo acceso | `/` (portada) |
-| Ver los archivos en lista o en bloques | Botones de vista junto a **Subir archivo** (se recuerda en el navegador) |
-| Subir archivos y elegir su visibilidad | Botón **Subir archivo** de la portada |
-| Cambiar quién puede ver un archivo ya subido | Botón **Permisos** de su fila |
-| Renombrar, editar un texto o subir una versión nueva | Botón **Editar** de su fila (autor o admin) |
-| Crear una carpeta | Botón **Nueva carpeta** de la portada |
-| Meter en una carpeta archivos ya subidos | Casillas de la lista → **Mover a carpeta**, o botón **Editar** de su fila |
-| Ver juntos los archivos de dentro y fuera de las carpetas | **Ver todos**, en la portada junto a las carpetas |
-| Renombrar o eliminar una carpeta | Dentro de la carpeta (dueño o admin). Eliminar pide escribir su nombre; sus archivos no se borran |
-| Borrar un archivo | Botón **Eliminar** de su fila (autor o admin) |
-| Borrar o cambiar la visibilidad de varios a la vez | Casillas de la lista → barra de acciones que aparece encima |
-| Pasar un archivo al móvil con un QR, sin iniciar sesión allí | Botón **Enlace QR** de su fila |
-| Ver un archivo sin descargarlo | Botón **Vista previa** |
-| Ver los metadatos de un archivo (ExifTool) | Botón **Metadatos** o sección *Metadatos* de **Propiedades** |
-| Limpiar los metadatos de una imagen o PDF | Botón **Quitar metadatos** |
-| Crear usuarios o resetear contraseñas | Engranaje → **Usuarios** (solo admin) |
-| Cifrar los archivos privados subidos antes del cifrado | Engranaje → **Cifrado** → **Sincronizar cifrado** (solo admin) |
-| Ver qué peticiones hace cada dirección IP | Engranaje → **Registro** (solo admin) |
-| Ver qué IP sube y descarga cada archivo | Engranaje → **Registro** → *Archivos* (solo admin) |
-| Bloquear o desbloquear una IP o una red | Engranaje → **Bloqueos** (solo admin) |
-| Certificado HTTPS, puertos y diagnóstico | Engranaje → **Conexión y HTTPS** (solo admin) |
-| Cambiar mi propia contraseña | Engranaje → **Mi cuenta** |
-| Ajustes del servidor | Engranaje → **Sistema** (solo admin) |
-| Medir la velocidad entre mi aparato y el servidor | Botón **Medir velocidad** del pie |
-
-Quien no ha iniciado sesión solo ve los archivos marcados como públicos.
-
-La cabecera muestra tu IP tal como la ve el servidor y la hora local. El pie
-lleva una barra de conexión: latencia (se mide sola cada minuto), velocidad de
-descarga y de subida (solo al pulsar **Medir velocidad**, para no gastar datos
-móviles a quien entre desde fuera; se recuerda durante la sesión del
-navegador), tiempo en marcha del servidor, disco libre y si la conexión va por
-HTTP o HTTPS. Sin sesión solo se ven la latencia y el tipo de conexión. 
-**Medir velocidad** abre una ventana tipo medidor: 20 pings (latencia y
-jitter), luego 10 s de descarga y 10 s de subida contra el servidor, con la
-velocidad en vivo en un indicador. Los 2 primeros segundos de cada fase no
-cuentan para el resultado. Mide la red entre tu aparato y el servidor, no tu
-conexión a internet. Cada petición de la prueba mueve como mucho 64 MB y nada se
-escribe en disco; la subida se ajusta al límite de subida configurado. Cerrar la
-ventana corta la prueba.
-
-### ⚙️ Configuración
-
-Lo habitual es no tocar ningún fichero: entra como administrador y ve a
-**Ajustes** en la barra superior. Ahí se cambian los límites de subida, la
-política de contraseñas y el bloqueo por intentos fallidos. El **HTTPS** y los
-puertos tienen su propio panel en *Ajustes → Conexión y HTTPS*. Todo se aplica al
-momento, sin reiniciar; solo un cambio de puertos necesita `./docker-up.sh`,
-porque Docker abre los puertos al crear los contenedores.
-
-Lo que guardas ahí vive en el volumen de datos, porque es el único sitio donde
-el contenedor puede escribir: `config.ini` se monta en solo lectura y `.env` ni
-siquiera está dentro del contenedor.
-
-Para lo que no se puede cambiar en caliente (el puerto, la clave de sesión, si
-hay un proxy delante) hay dos ficheros, y la diferencia importa:
-
-- **`config.ini`** son los **valores de fábrica**. Viaja con el código y se
-  actualiza con él, así que editarlo en un servidor hace que cada `git pull` dé
-  un conflicto. Sirve como documentación: cada ajuste lleva encima el nombre de
-  su variable de entorno, en la línea que empieza por `· env`.
-- **`.env`** es la configuración de **tu instalación**. No se versiona, así que
-  sobrevive a las actualizaciones, y **siempre manda** sobre `config.ini`. Es
-  aquí donde se configura un servidor real. Ver [`.env.example`](.env.example).
-
-El orden de precedencia, de más fuerte a más débil, es:
-
-**`.env` → Ajustes de la web → `config.ini`**
-
-`.env` gana a propósito: es la configuración de la máquina, y quien la pone no
-quiere que se la cambien desde el navegador. Un ajuste fijado ahí sale
-**bloqueado** en la pantalla de Ajustes, diciendo por qué, en vez de dejarte
-guardar un valor que luego se ignoraría.
-
-Los ajustes principales:
-
-| Ajuste | Variable | Por defecto | Para qué |
-| --- | --- | --- | --- |
-| Puerto HTTP | `PORT` | `7080` | Siempre en claro (también se elige en el panel) |
-| Puerto HTTPS | `HTTPS_PORT` | `7443` | El del Caddy propio (también se elige en el panel) |
-| Clave de sesión | `SECRET_KEY` | (se genera) | Firma cookies y tokens CSRF |
-| Clave maestra del cifrado | `MASTER_KEY` | (se genera en `/data/master_key`) | Cifra los archivos privados. **Si se pierde, se pierden los archivos privados** |
-| Proxy ajeno con TLS para todo | `BEHIND_PROXY` | `false` | Cookies `Secure` siempre + HSTS + IP real. **No** para el Caddy propio |
-| Límite por subida | `MAX_UPLOAD_MB` | `0` (sin límite) | Frenar subidas enormes |
-| Sin límite en la LAN | `LAN_SIN_LIMITE` | `true` | El límite por subida solo se aplica desde fuera |
-| Cuota por usuario | `USER_QUOTA_MB` | `0` (sin cuota) | Repartir el disco |
-| Reserva de disco | `MIN_FREE_DISK_MB` | `1024` | Que el volumen no se llene del todo |
-| Longitud mínima de contraseña | `MIN_PASSWORD_LENGTH` | `12` | Política de contraseñas |
-| Tope del editor de texto | `EDIT_MAX_KB` | `1024` | Tamaño máximo de un archivo para editarlo en el navegador; los mayores se pueden reemplazar |
-| *(los cinco anteriores se cambian mejor desde **Ajustes**)* | | | |
-| Forzar HTTP | `HTTPS_ENABLED` | (sin fijar) | `false` deja a Caddy solo en claro aunque el HTTPS esté activo |
-| Intentos antes de bloquear | `LOGIN_MAX_ATTEMPTS` | `10` | Frenar la fuerza bruta |
-| Enlaces QR de descarga | `SHARE_LINKS_ENABLED` | `true` | `false` desactiva el botón y anula al momento los enlaces existentes (también en **Ajustes**) |
-| Ruta de exiftool | `EXIFTOOL_PATH` | `exiftool` | Botón **Metadatos** y **Propiedades**. La imagen Docker ya lo trae; sin él el botón no aparece y Propiedades lo avisa |
-
-**Datos** → volumen Docker `httpWebServer`, montado en `/data` dentro del contenedor
-(`/data/uploads` para los archivos, `/data/app.db` para la base de datos y
-`/data/backups` para las copias previas a cada actualización, `/data/tls` para
-el estado del HTTPS). Sobrevive a `docker compose down` y a reconstruir la
-imagen. La **CA del HTTPS** vive en el volumen `httpWebServer-caddy-data`, del
-contenedor de Caddy: no uses `docker compose down -v`, que lo borraría y te
-obligaría a reinstalar la CA en todos los aparatos.
-
-### Cifrado en disco
-
-Los archivos privados se guardan cifrados; los públicos, en claro (cualquiera
-puede descargarlos, cifrarlos no protegería nada). Al cambiar un archivo de
-privado a público se descifra en disco, y al revés se cifra.
-
-**Qué protege y qué no.** Protege los archivos si alguien se lleva el disco,
-el volumen o una copia de `/data/uploads` **sin la clave maestra**. No protege
-de quien controle el servidor en marcha: la aplicación tiene la clave para
-poder servir los archivos, y el administrador puede descargar cualquier
-archivo, como siempre.
-
-**La clave maestra.** Si no fijas `MASTER_KEY` en `.env`, se genera la primera
-vez en `/data/master_key`, en el mismo volumen que los archivos: así funciona
-sin configurar nada, pero entonces quien se lleve el volumen entero se lleva
-también la clave. Para que proteja de verdad, ponla en `.env` (fuera del
-volumen) y borra `/data/master_key` **después** de comprobar que el servidor
-arranca con ella (el registro muestra al arrancar la misma *huella de la clave*
-que antes):
-
-```bash
-docker compose exec httpwebserver cat /data/master_key   # copia el valor a MASTER_KEY en .env
-./docker-up.sh
-docker compose logs httpwebserver | grep huella           # debe coincidir con la anterior
-docker compose exec httpwebserver rm /data/master_key
-```
-
-**Si pierdes la clave maestra, los archivos privados no se pueden recuperar.**
-No se puede rotar ni cambiar: guarda una copia en un sitio seguro y distinto
-de las copias de seguridad de los datos. *Engranaje → Cifrado* enseña de dónde
-sale la clave, su huella y si queda una copia junto a los archivos. Si el servidor arranca con una clave
-distinta, esos archivos dan error al descargarse, pero no se modifican.
-
-**Archivos subidos antes del cifrado.** Siguen en claro hasta que un
-administrador pulse **Sincronizar cifrado** en *Engranaje → Cifrado*. Esa
-acción deja cada archivo en disco como dice su visibilidad y repara el estado
-si una caída dejó alguno a medias. Se puede repetir sin riesgo.
-
-**Detalles.** Cifrado de sobre: una clave aleatoria por archivo, envuelta con
-la maestra y guardada en la cabecera del propio archivo. El contenido va en
-bloques de 1 MiB con AES-256-GCM, autenticados uno a uno, así que una
-modificación o un truncado se detectan, y un rango de un vídeo solo descifra
-los bloques que toca. La cuota cuenta el tamaño en claro. Ver los metadatos o
-quitarlos usa una copia en claro temporal dentro de `/data/uploads` que se
-borra al terminar; si el proceso muere antes, la borra el barrido de arranque.
-
-### Enlaces QR de descarga
-
-Para bajar un archivo en otro aparato sin iniciar sesión en él ni hacerlo
-público. Pulsa **Enlace QR** en la fila del archivo, elige cuánto dura el
-enlace (15 minutos, 1 hora, 24 horas o 7 días) y escanea el QR. El móvil
-abre una página con el nombre, el tamaño y la caducidad, y desde ahí se
-descarga o, si el tipo lo permite, se ve en el navegador.
-
-- **Quién puede crearlos**: el dueño del archivo y el administrador, igual que
-  con los permisos. A quien solo se le ha compartido un archivo no puede
-  sacarlo fuera con un enlace.
-- **Dirección dentro del QR**: la que tienes en la barra del navegador. Si has
-  entrado por `localhost`, que en el móvil no sirve, se usa la IP de la red
-  local; con el HTTPS activo se ofrecen también sus nombres. Si hay varias,
-  se elige en un desplegable.
-- **Solo se ve una vez**: el servidor guarda una huella SHA-256 del enlace, no
-  el enlace. Al salir de la página el QR ya no se puede volver a mostrar. Si
-  lo pierdes, revócalo y crea otro.
-- **Cuándo deja de valer**: al caducar, al revocarlo en la misma página, al
-  borrar el archivo, si el archivo desaparece del disco y si en **Permisos**
-  se restringe el acceso (de público a privado, o quitando a algún usuario).
-  Ampliar el acceso no lo anula.
-- **Desactivarlos**: *Ajustes → Enlaces QR* o `SHARE_LINKS_ENABLED=false`. Los
-  enlaces que ya existen dejan de funcionar al momento.
-
-Quien tenga el enlace puede descargar el archivo hasta que caduque: trátalo
-como una llave. El enlace no aparece completo en los logs ni en el registro
-de peticiones (se escribe como `/s/***`). Con el HTTPS activo, usa la
-dirección `https://` para que no viaje en claro por la red.
-
-### 🔄 Actualizar una instalación en marcha
+### Actualizar
 
 ```bash
 ./docker-update.sh
 ```
 
-No es `git pull && ./docker-up.sh`. El script, por orden:
+Copia la base de datos, trae la versión nueva, la levanta y espera a que responda. Si no lo hace en 90 segundos, vuelve a la anterior. No uses `sudo` ni edites `config.ini` en el servidor: la configuración va en `.env`.
 
-1. Se para si has editado `config.ini` en el servidor (el pull chocaría) y te
-   explica que eso va en `.env`.
-2. Etiqueta la imagen que está corriendo, para tener a dónde volver.
-3. Copia la base de datos con la API `backup` de SQLite, antes de tocar nada,
-   y la CA de Caddy a `backups/caddy-pki`.
-4. Hace el `git pull`, construye la imagen nueva etiquetada con su versión y
-   la levanta.
-5. **Espera a que `/api/health` responda a través de Caddy**, por el puerto
-   HTTP. Si no lo hace en 90 s, enseña el log y vuelve solo a la imagen
-   anterior.
+También se puede desde la web: abre el desplegable de versión de la barra superior y pulsa **Comprobar versiones**. [Cómo funciona la actualización](DOCUMENTACION.md#actualización).
 
-Lo que el script *no* deshace es una migración del esquema: para eso está la
-copia del paso 3, cuya ruta se imprime.
+> [!IMPORTANT]
+> Si vienes de la 1.x, el servidor vuelve a HTTP y hay que emitir el certificado de nuevo e instalar la CA nueva en los aparatos.
 
-Para reconstruir sin traer cambios: `./docker-update.sh --sin-pull`.
+## 📋 Guía de uso 🕹
 
-#### Desde la web
+### Primeros pasos
 
-Un administrador puede actualizar desde el desplegable de versión de la barra
-superior, que lleva un punto cuando hay una más nueva. *Comprobar versiones*
-abre una ventana y consulta el `app.py` publicado en la rama `main` de GitHub.
-Si hay una versión más nueva, enseña la instalada, la nueva y los cambios de
-cada versión intermedia (salen del `CHANGELOG.md` de la misma rama), con el
-botón **Actualizar**. Al confirmar, muestra la lista de pasos (petición, recogida por el vigilante,
-copia de la base de datos, descarga, construcción, reinicio y comprobación)
-con una barra de progreso y el tiempo de cada uno, y recarga la página al
-terminar. Se puede cerrar a mitad: la actualización sigue en el servidor y
-pinchando el estado en el desplegable se vuelve a abrir.
+1. Entra en `http://<ip-del-servidor>:7080` y crea la cuenta de administrador.
+2. Pulsa **Subir archivo**, elige la visibilidad y sube.
+3. Da de alta a los demás en el engranaje → **Usuarios**. Tendrán que cambiar su contraseña al entrar por primera vez.
+4. Si te preocupa quién más hay en tu red, [activa el HTTPS](#activar-el-https-en-la-red-local).
 
-La web no actualiza nada por sí misma (dentro del contenedor no hay Docker ni
-repositorio, y el script reinicia el propio contenedor). Deja una petición en
-el volumen de datos y la recoge un **vigilante del host**,
-`tools/actualizador/vigilante.sh`, que corre cada minuto desde el crontab de tu
-usuario y ejecuta `./docker-update.sh` con todas sus garantías: copia previa,
-comprobación de arranque y vuelta atrás.
+Quien no ha iniciado sesión solo ve los archivos públicos.
 
-- **Instalación**: automática al ejecutar `./docker-up.sh` o
-  `./docker-update.sh` (sin sudo; necesita `cron` instalado y en marcha). A
-  mano: `sh tools/actualizador/instalar.sh`. Para quitarlo:
-  `sh tools/actualizador/instalar.sh --quitar`.
-- **Requisitos**: los mismos que la actualización a mano. El usuario debe
-  poder usar `docker` sin sudo, el repositorio no puede tener cambios locales y
-  el `git pull` tiene que funcionar sin pedir contraseña (repositorio público
-  por HTTPS o clave SSH sin frase).
-- **Registro**: cada actualización queda en `logs/actualizacion.log`; si
-  falla, el panel muestra el código y las últimas líneas.
-- **Sin vigilante** (no instalado, o sin señales en 5 minutos), el panel lo
-  dice y recuerda el comando por SSH en vez de ofrecer el botón.
-- Solo se ofrece cuando la versión publicada es **mayor** que la instalada:
-  sube `__version__` en `app.py` en cada publicación y dale su sección
-  `## [X.Y.Z] - AAAA-MM-DD` en `CHANGELOG.md`, que es lo que se enseña.
+### Archivos y carpetas
 
-| Variable | Por defecto | Qué hace |
+| Quiero… | Dónde |
+|---|---|
+| Ver los archivos en lista o en bloques | Botones de vista de la portada |
+| Ver juntos los de dentro y fuera de las carpetas | **Ver todos** |
+| Crear una carpeta | **Nueva carpeta** |
+| Meter archivos en una carpeta | Casillas → **Mover a carpeta**, o **Editar** en su fila |
+| Renombrar o eliminar una carpeta | Dentro de ella; al eliminarla, sus archivos vuelven a la portada |
+| Cambiar quién ve un archivo | **Permisos** en su fila |
+| Renombrar, editar texto o subir una versión nueva | **Editar** en su fila |
+| Borrar o cambiar la visibilidad de varios | Casillas → elige la acción → **Aplicar** |
+| Descargar varios o una carpeta | Casillas → **Descargar ZIP**, o **ZIP** dentro de la carpeta |
+| Descargar desde otro servidor | **Comando wget** en su fila (solo archivos públicos) |
+| Verlo sin descargarlo | **Vista previa** |
+| Ver o limpiar los metadatos | **Metadatos** y **Quitar metadatos** |
+| Recuperar algo eliminado | **Papelera** |
+
+Editar, borrar y cambiar permisos solo puede hacerlo el autor del archivo o la administración.
+
+### Cuenta y administración
+
+Todo está en el engranaje de la barra superior. Un usuario normal solo tiene **Mi cuenta**.
+
+| Quiero… | Sección |
+|---|---|
+| Cambiar mi contraseña, activar los dos pasos o cerrar mis otras sesiones | **Mi cuenta** |
+| Límites de subida, papelera, copias, contraseñas y enlaces QR | **Sistema** |
+| Certificado, puertos y diagnóstico | **Conexión y HTTPS** |
+| Estado de la clave maestra y **Sincronizar cifrado** | **Cifrado** |
+| Hacer una copia y ver las guardadas | **Copias de seguridad** |
+| Crear o eliminar usuarios, y resetear contraseñas | **Usuarios** |
+| Ver qué pide, sube y descarga cada IP | **Registro** |
+| Cortar el paso a una IP o a una red | **Bloqueos** |
+
+<p align="center">
+	<img src="assets/ajustes.png" alt="Sección Sistema de los ajustes de httpWebServer" width="840" />
+</p>
+
+El pie muestra la latencia, el tiempo en marcha, el disco libre y si la conexión va por HTTP o HTTPS. **Medir velocidad** prueba la red entre tu aparato y el servidor, no tu conexión a internet.
+
+### Enlaces QR
+
+Pulsa **Enlace QR de descarga** en la fila del archivo, elige la caducidad (15 minutos, 1 hora, 24 horas o 7 días) y escanea el código.
+
+<p align="center">
+	<img src="assets/enlace-qr.png" alt="Enlace QR de descarga recién creado" width="840" />
+</p>
+
+- **Solo se ve una vez**: el servidor guarda una huella, no el enlace. Si lo pierdes, revócalo y crea otro.
+- **Deja de valer** al caducar, al revocarlo, al borrar el archivo o al restringir sus permisos.
+- **Con un máximo de descargas** no hay vista previa ni se puede reanudar, y una descarga cortada también cuenta.
+- **Enlaces de carpeta**: botón **Enlaces** dentro de ella. El de descarga incluye lo privado y lo que añadas después. En el de envío, lo que llega es privado y cuenta para la cuota del dueño.
+
+Quien tenga el enlace puede usarlo hasta que caduque: trátalo como una llave.
+
+### Activar el HTTPS en la red local
+
+En el engranaje → **Conexión y HTTPS**, por orden:
+
+1. **Emitir certificado.** Cubre la dirección por la que has entrado y las IP del servidor. Todavía no activa nada.
+2. **Descargar la CA** e instalarla en cada aparato, con las instrucciones de la página o su QR. Compara antes la huella SHA-256 con la del panel: esa descarga viaja sin cifrar.
+3. **Comprobar en este aparato**, en cada uno de ellos.
+4. **Activar HTTPS** y entrar por `https://<ip>:7443`.
+
+- El HTTP del puerto 7080 sigue funcionando en claro, como acceso de rescate.
+- En iPhone hay que activar además el certificado en *Ajustes → General → Información → Ajustes de confianza de certificados*.
+- Si cambia la IP del servidor, entra por la nueva y pulsa **Reemitir certificado**: no hay que reinstalar la CA.
+- Si algo falla, **Ejecutar diagnóstico** señala qué arreglar.
+
+Más detalles en [HTTPS en la red local](DOCUMENTACION.md#https-en-la-red-local).
+
+### Ajustes
+
+Lo habitual se cambia en el engranaje → **Sistema** y se aplica al momento. Para fijar un valor en el servidor, ponlo en `.env` y ejecuta `./docker-up.sh`. Manda siempre en este orden: **`.env` → ajustes de la web → `config.ini`**. Lo fijado en `.env` sale bloqueado en la web.
+
+| Ajuste | Variable | Por defecto |
 |---|---|---|
-| `ACTUALIZACION_ESPERA_MINUTOS` | 30 | Cuánto se espera una petición sin recoger o una actualización sin noticias antes de admitir otra. |
-| `ACTUALIZACION_LATIDO_MINUTOS` | 5 | Minutos sin señales para dar el vigilante por ausente. |
+| Puerto HTTP | `PORT` | `7080` |
+| Puerto HTTPS | `HTTPS_PORT` | `7443` |
+| Clave de sesión | `SECRET_KEY` | Se genera |
+| Clave maestra del cifrado | `MASTER_KEY` | Se genera en `/data/master_key` |
+| Límite por subida, en MB | `MAX_UPLOAD_MB` | `0` (sin límite) |
+| Sin límite desde la red local | `LAN_SIN_LIMITE` | `true` |
+| Cuota por usuario, en MB | `USER_QUOTA_MB` | `0` (sin cuota) |
+| Disco reservado, en MB | `MIN_FREE_DISK_MB` | `1024` |
+| Días en la papelera | `TRASH_DAYS` | `30` (`0` borra al momento) |
+| Horas entre copias | `BACKUP_EVERY_HOURS` | `0` (desactivadas) |
+| Copias que se conservan | `BACKUP_KEEP` | `7` |
+| Carpeta de las copias | `BACKUP_HOST_DIR` | Volumen de Docker |
+| Longitud mínima de contraseña | `MIN_PASSWORD_LENGTH` | `12` |
+| Intentos antes de bloquear | `LOGIN_MAX_ATTEMPTS` | `10` |
+| Minutos de bloqueo | `LOGIN_WINDOW_MINUTES` | `15` |
+| Enlaces QR | `SHARE_LINKS_ENABLED` | `true` |
 
-### 🏷️ Publicar una versión
+El resto está en la [configuración completa](DOCUMENTACION.md#configuración).
 
-1. Sube `__version__` en `app.py` y añade su sección `## [X.Y.Z] - AAAA-MM-DD`
-   al `CHANGELOG.md`: será el texto de la release.
+### Cifrado en disco
+
+Los archivos privados se guardan cifrados y los públicos, en claro. Protege si alguien se lleva el disco sin la clave maestra, pero no de quien controle el servidor en marcha.
+
+> [!WARNING]
+> Si pierdes la clave maestra, los archivos privados no se pueden recuperar. Guarda una copia lejos de las copias de seguridad.
+
+Por defecto la clave está junto a los datos. Para que proteja de verdad, [pásala a `.env`](DOCUMENTACION.md#mover-la-clave-maestra-a-env). Los archivos privados anteriores a la 2.1 siguen en claro hasta pulsar **Sincronizar cifrado**.
+
+### Copias de seguridad
+
+En el engranaje → **Copias de seguridad** se hacen a mano, y en **Sistema** se programan. Guárdalas en otro disco, o no protegerán de una avería:
+
+```bash
+sudo mkdir -p /mnt/disco2/copias && sudo chown 1000:1000 /mnt/disco2/copias
+echo "BACKUP_HOST_DIR=/mnt/disco2/copias" >> .env
+./docker-up.sh
+```
+
+La copia lleva la base de datos, los archivos y los ajustes, pero **no la clave maestra**: guárdala aparte. Para volver a una copia, sigue los pasos de [Restaurar una copia](DOCUMENTACION.md#restaurar-una-copia).
+
+### Exponerlo a internet
+
+Está pensado para una red local. Para abrirlo fuera:
+
+1. Pon delante un proxy con TLS para todo y no publiques el puerto en claro.
+2. Pon `BEHIND_PROXY=true` en `.env`, solo cuando el proxy ya funcione. No lo uses con el Caddy del proyecto: rompería el inicio de sesión por HTTP.
+3. Fija `MAX_UPLOAD_MB` y `USER_QUOTA_MB`, y activa los dos pasos al menos en la cuenta de administración.
+
+### Comandos útiles
+
+```bash
+docker compose ps                       # estado de la aplicación y de Caddy
+docker logs -f httpWebServer            # registro de la aplicación
+docker logs -f httpWebServer-caddy      # registro del proxy
+curl http://localhost:7080/api/health   # ¿responde?
+docker compose down                     # parar sin borrar datos
+```
+
+No uses `docker compose down -v`: borra la CA del HTTPS y, si no has fijado `BACKUP_HOST_DIR`, también las copias de seguridad.
+
+### Problemas frecuentes
+
+| Problema | Solución |
+|---|---|
+| No responde desde otro equipo | Abre los puertos: `sudo ufw allow 7080/tcp && sudo ufw allow 7443/tcp` |
+| He bloqueado mi propia IP | `docker exec httpWebServer python accesos.py desbloquear 192.168.1.50` |
+| He perdido el móvil y los códigos de recuperación | La administración pulsa **Quitar dos pasos** en **Usuarios**, o en el servidor: `docker exec httpWebServer python doblefactor.py desactivar NOMBRE` |
+| El HTTPS falla y no puedo entrar | Entra por el puerto HTTP, o pon `HTTPS_ENABLED=false` en `.env` y ejecuta `./docker-up.sh` |
+| El inicio de sesión se repite sin mensaje de error | `BEHIND_PROXY=true` sin un proxy con TLS delante: quítalo |
+| No aparece el botón de actualizar | Falta el vigilante: `sh tools/actualizador/instalar.sh` |
+| `wget` da un error 403 | El archivo es privado: `wget` no inicia sesión |
+
+### Limitaciones
+
+- La interfaz está solo en español.
+- Las carpetas tienen un único nivel.
+- Solo hay una cuenta de administración: la que se crea al principio.
+- La clave maestra no se puede cambiar por otra.
+- El editor solo abre texto en UTF-8 de hasta 1024 KB (`EDIT_MAX_KB`).
+
+### Documentación
+
+- [Documentación completa](DOCUMENTACION.md)
+- [Historial de cambios](CHANGELOG.md)
+
+## 🤝 Contribuciones 🤝
+
+Para un fallo o una idea suelta, abre un [issue](https://github.com/FranciscoFdez05/httpWebServer/issues). Para proponer un cambio:
+
+1. Haz un fork y crea una rama: `git checkout -b mejora/nueva-funcion`.
+2. Haz el cambio y pasa las pruebas:
+
+   ```bash
+   pip install -r requirements-dev.txt
+   python -m pytest -q
+   ```
+
+3. Haz commit, sube la rama y abre un Pull Request explicando qué cambia y por qué.
+
+La CI repite las pruebas, revisa los scripts con `shellcheck`, construye la imagen y prueba el HTTPS contra un Caddy real.
+
+### Publicar una versión
+
+1. Sube `__version__` en `app.py` y añade su sección `## [X.Y.Z] - AAAA-MM-DD` al `CHANGELOG.md`: será el texto de la release.
 2. Haz commit, súbelo a `main` y espera a que la CI esté en verde.
-3. Crea la etiqueta, con la `v` delante, y súbela:
+3. Crea la etiqueta y súbela:
 
    ```bash
    git tag -a vX.Y.Z -m "X.Y.Z"
    git push origin vX.Y.Z
    ```
 
-[`release.yml`](.github/workflows/release.yml) pasa los tests, sube la imagen a
-ghcr.io como `X.Y.Z` y `latest`, y al final crea la release con el `.tar.gz`. Si
-algo falla, no hay release. También falla si la etiqueta no coincide con
-`app.py` o si falta la sección del CHANGELOG.
+4. [`release.yml`](.github/workflows/release.yml) deja la release en borrador. Revísala y publícala: `gh release edit vX.Y.Z --draft=false --latest`.
 
-- Haz los pasos 2 y 3 seguidos: la web avisa de la versión nueva en cuanto está
-  en `main`, y las instalaciones sin clonar no la reciben hasta que hay release.
-- Si corriges `release.yml` después de crear la etiqueta, hay que mover la
-  etiqueta al commit nuevo. Solo si esa versión no se ha publicado todavía.
-
-### Registro y bloqueos
-
-**Registro** muestra las peticiones de cada dirección IP: fecha, usuario, ruta,
-código y tiempo. Guarda 7 días y un máximo de 50.000 peticiones, sin los
-ficheros estáticos ni las consultas automáticas de la propia web.
-
-En la misma pantalla, **Archivos** muestra qué IP y qué usuario sube, reemplaza
-o descarga cada archivo, también por enlace QR. Guarda 90 días y un máximo de
-50.000 movimientos, y conserva el nombre aunque el archivo se borre. Apunta
-descargas iniciadas, no si llegaron a terminar, y no incluye las vistas previas.
-
-**Bloqueos** corta con un 403 una IP (`192.168.1.50`) o una red entera
-(`192.168.1.0/24`). No deja bloquear tu propia dirección ni `localhost`, y
-`/api/health` sigue respondiendo siempre porque lo usan Docker y
-`docker-update.sh`. El bloqueo va por IP: un aparato que cambie de dirección se
-lo salta, así que no sustituye a un firewall.
-
-Si te quedas fuera, quítalo desde el servidor:
-
-```bash
-docker exec httpWebServer python accesos.py listar
-docker exec httpWebServer python accesos.py desbloquear 192.168.1.50
-```
-
-### 🧰 Comandos útiles
-
-```bash
-docker compose ps                     # estado de la app y de Caddy (y si están healthy)
-docker logs -f httpWebServer          # logs de la aplicación en vivo
-docker logs -f httpWebServer-caddy    # logs del proxy
-curl http://localhost:7080/api/health # ¿responde? (el HTTP está siempre en claro)
-docker compose down                   # parar (sin borrar datos)
-./docker-up.sh                        # instalación nueva: construir y levantar
-./docker-update.sh                    # instalación existente: actualizar
-docker volume ls | grep httpWebServer # dónde viven los datos
-python -m pytest -q                   # tests (pip install -r requirements-dev.txt)
-```
-
-### 🔒 Activar HTTPS en la red local
-
-Por defecto va por HTTP sin cifrar. Para cifrarlo **sin salir de la LAN** no
-sirve Let's Encrypt: no emite certificados para direcciones como
-`192.168.1.50`. La solución es una autoridad certificadora propia. La pone el
-Caddy de este proyecto, que es quien termina el TLS: cada proyecto tiene el
-suyo, con su CA, y la aplicación lo reconfigura en caliente por su API de admin
-(que no se publica fuera de la red de Docker).
-
-Todo se hace en **Ajustes → Conexión y HTTPS**, por orden:
-
-1. **Emitir el certificado.** Cubre solo la dirección que estás usando, las
-   IPs del servidor y las que ya tuviera. Para cubrir un nombre (`nas.lan`),
-   entra por él y emite desde ahí. Emitir **no enciende nada**: el puerto HTTPS (7443)
-   sirve solo una página de prueba.
-2. **Descargar la CA e instalarla** en cada PC y móvil. La página trae las
-   instrucciones de Windows, Android, iPhone, macOS y Linux, y la huella
-   SHA-256 para comprobar que es la buena. Desde el móvil, **escanea el QR**
-   del panel: abre `http://<ip>:7080/ca.crt` sin iniciar sesión (si estás en
-   el propio servidor, el QR lleva la IP de la LAN y no `localhost`). Esa
-   descarga viaja sin cifrar, así que antes de confiar en la CA compara la
-   huella que enseña el móvil con la del panel, que sale en pares `AA:BB:…`
-   como la muestran Android, iOS y Windows: si no coincide, no la instales.
-3. **Comprobar en este aparato.** El navegador abre una conexión cifrada al
-   puerto HTTPS: si se completa sin aviso, ese aparato se fía del certificado.
-   Hazlo en cada uno antes de activar.
-4. **Activar.** Se aplica al momento, sin reiniciar. Desde ahí entra por
-   `https://<ip>:7443`. El `http://<ip>:7080` **sigue funcionando** en claro,
-   como acceso de rescate si algún día el certificado deja de valer. Con el
-   HTTPS activo, el panel enseña un segundo QR con la dirección cifrada para
-   abrirla en los aparatos que ya tienen la CA.
-
-El botón **Ejecutar diagnóstico** comprueba desde el servidor, paso a paso: que
-Caddy responde, que hay certificado y CA, que el certificado valida **nombre a
-nombre con un handshake real**, que el puerto HTTPS lleva a esta aplicación, si
-estás entrando por una dirección que el certificado no cubre y si hay puertos
-elegidos que Docker aún no publica. El primer paso en rojo dice qué arreglar.
-
-Detalles que evitan los tropiezos habituales:
-
-- **En iPhone hay un segundo paso** que casi todo el mundo se salta: después de
-  instalar el perfil, hay que activarlo en *Ajustes → General → Información →
-  Ajustes de confianza de certificados* («Caddy Local Authority»).
-- **Si cambia la IP del servidor**, entra por la nueva y pulsa *Reemitir*: se firma
-  con la misma CA, así que **no** hay que reinstalar nada en los aparatos.
-- **El login avisa de la conexión**: si entras por HTTP con el HTTPS activo,
-  enlaza a la dirección cifrada; si no hay HTTPS, avisa de que la contraseña
-  viaja en claro.
-- **Desactivar el HTTPS no borra la CA**: reactivarlo no obliga a repetir la
-  instalación en todos lados.
-- **Las sesiones de HTTP y de HTTPS son independientes**: con los dos puertos a
-  la vez, la cookie de HTTPS lleva `Secure` y un nombre propio, para que el
-  navegador no rompa el login por el puerto en claro. Por lo mismo no se envía
-  HSTS, que convertiría en `https://` también el puerto de rescate.
-- **Puertos:** se eligen en el mismo panel y se aplican con `./docker-up.sh`.
-  Un puerto fijado en `.env` (`PORT`, `HTTPS_PORT`) manda y sale bloqueado.
-  Con el HTTPS activo su puerto no se cambia, porque los aparatos apuntan a él.
-- La clave privada de la CA vive en el volumen de Caddy y la aplicación ni
-  siquiera lo monta. `./docker-update.sh` la copia a `backups/caddy-pki`:
-  guárdala como guardarías una contraseña.
-- `HTTPS_ENABLED=false` en `.env` es la salida de emergencia: Caddy sirve solo
-  en claro aunque el panel diga activo.
-- Abre los dos puertos en el firewall del servidor:
-  `sudo ufw allow 7080/tcp && sudo ufw allow 7443/tcp`.
-
-**Si vienes de la 1.x:** el HTTPS anterior (certificado propio servido por la
-aplicación) desaparece, y al actualizar el servidor vuelve a HTTP por el mismo
-puerto de siempre. Hay que emitir el certificado de nuevo e **instalar la CA
-nueva** en los aparatos. La CA vieja no se puede reutilizar: se creó sin
-permitir una CA intermedia, y Caddy firma siempre a través de una. Los ficheros
-viejos de `/data/tls` no se borran.
-
-Esto cifra el tráfico dentro de tu red. Para exponer el servidor a internet
-sigue siendo mejor un proxy con un certificado público:
-
-### ⚠️ Exponerlo fuera de la LAN
-
-Por defecto va por **HTTP plano**, que es lo razonable en una red local de
-confianza pero no fuera de ella: sin TLS, la contraseña y la cookie de sesión
-viajan en claro y cualquiera en el mismo camino las lee.
-
-Para exponerlo a internet hacen falta dos cosas, y las dos:
-
-1. **Un proxy inverso con TLS para todo** delante (por ejemplo, otro Caddy con
-   un dominio y Let's Encrypt, nginx o Traefik), y sin publicar el puerto en
-   claro.
-2. **`BEHIND_PROXY=true` en `.env`.** Marca las cookies como `Secure` y hace que
-   el servidor lea la IP real del cliente de las cabeceras `X-Forwarded-*`. Sin
-   esto, todas las peticiones parecen venir del proxy y el bloqueo por intentos
-   fallidos cuenta a todo el mundo en el mismo cubo, con lo que deja de servir.
-
-   Actívalo **solo cuando el proxy ya esté puesto**: con `Secure` y sin TLS, el
-   navegador nunca devuelve la cookie y el login se queda en un bucle sin
-   ningún mensaje de error. No lo actives para el Caddy propio del proyecto:
-   rompería el login por el puerto HTTP, que con él sigue en claro.
-
-Conviene además ponerle un `MAX_UPLOAD_MB` y un `USER_QUOTA_MB`. Ojo con dos
-cosas al exponerlo:
-
-- `MAX_UPLOAD_MB` **no se aplica a quien entra desde una IP privada**, porque de
-  fábrica `LAN_SIN_LIMITE` está en `true`. Con un proxy inverso delante y sin
-  `BEHIND_PROXY=true`, todas las peticiones llegan con la IP del proxy y
-  parecerían venir de la LAN: o pones `BEHIND_PROXY=true` (que es lo correcto
-  igualmente), o desactivas el ajuste desde **Ajustes**.
-- Sigue sin haber 2FA.
-
-## 🤝 Contribuciones 🤝
----
-
-Las contribuciones son bienvenidas. Si encuentras un fallo o se te ocurre una
-mejora:
-
-1. 🍴 Haz un fork del repositorio.
-2. 🌿 Crea una rama para tu cambio (`git checkout -b mejora/nueva-funcion`).
-3. ✅ Pasa los tests (`pip install -r requirements-dev.txt && python -m pytest`).
-4. 💾 Haz commit de tus cambios (`git commit -m "Añade nueva función"`).
-5. 🚀 Sube la rama (`git push origin mejora/nueva-funcion`).
-6. 📬 Abre un Pull Request explicando qué cambia y por qué.
-
-Para errores o ideas sueltas, abrir un *issue* también vale.
+Los detalles están en [Publicación](DOCUMENTACION.md#publicación).
 
 ## 📜 Licencia
----
-📄 Este proyecto está licenciado bajo la Licencia MIT. Consulta el archivo `LICENSE` para más detalles..
+
+Publicado bajo la [licencia MIT](LICENSE). Las dependencias, Caddy y ExifTool conservan sus propias licencias.
 
 ---
 
-**Developed with ❤️ by [Francisco](https://github.com/FranciscoFdez05)**
+<p align="center">Developed with ❤ by <a href="https://github.com/FranciscoFdez05">Francisco</a></p>

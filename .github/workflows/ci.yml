@@ -89,6 +89,15 @@ jobs:
             'find /app /data \( -name ".env*" -o -name ".git" -o -name "*.key" -o -name "*.pem" -o -name "*.db" -o -name "*_key" -o -name backups \)')
           test -z "$sobra" || { echo "::error::Sobran en la imagen: $sobra"; exit 1; }
 
+      - name: La imagen lleva los avisos de licencia de sus dependencias
+        run: |
+          docker run --rm --entrypoint sh httpwebserver:ci -c '
+            for d in /usr/local/lib/python3.12/site-packages/*.dist-info; do
+              grep -qF "===== site-packages/$(basename "$d")/" /app/THIRD-PARTY-NOTICES.txt \
+                || { echo "Falta la licencia de $(basename "$d")"; exit 1; }
+            done
+            test -s /usr/share/doc/libimage-exiftool-perl/copyright'
+
       - name: Instalar y actualizar desde el paquete de la release
         run: |
           docker rm -f prueba
@@ -103,6 +112,45 @@ jobs:
           ./docker-up.sh
           ./docker-update.sh --sin-pull
           curl -fsS http://localhost:7080/api/health | grep -F "$v"
+
+      - name: Actualizar desde la última release publicada conserva los datos
+        run: |
+          v=$(sed -n 's/^__version__ = "\(.*\)"/\1/p' app.py | head -n 1)
+          nuevo="$PWD/dist/httpwebserver-docker-$v.tar.gz"
+          (cd "$RUNNER_TEMP/httpwebserver-docker" && docker compose down -v)
+          docker volume rm httpWebServer
+
+          repo="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
+          anterior=$(curl -fsSL -o /dev/null -w '%{url_effective}' "$repo/releases/latest")
+          anterior=${anterior##*/tag/v}
+          mkdir "$RUNNER_TEMP/anterior"
+          cd "$RUNNER_TEMP/anterior"
+          curl -fsSL "$repo/releases/download/v$anterior/httpwebserver-docker-$anterior.tar.gz" | tar -xz
+          cd httpwebserver-docker
+          ./docker-up.sh
+
+          web=http://localhost:7080
+          for i in $(seq 1 60); do curl -fsS "$web/api/health" && break; sleep 1; done
+          enviar() {   # ruta y campos; el token sale de la misma página
+            ruta="$1"; shift
+            token=$(curl -fsS -b galletas -c galletas "$web$ruta" \
+              | sed -n 's/.*name="csrf_token" value="\([^"]*\)".*/\1/p' | head -n 1)
+            curl -fsS -o /dev/null -b galletas -c galletas -F "csrf_token=$token" "$@" "$web$ruta"
+          }
+          enviar /setup -F username=prueba -F password=clave-de-ci-larga -F confirm_password=clave-de-ci-larga
+          echo "contenido privado" > nota.txt
+          enviar /upload -F visibility=private_me -F files=@nota.txt
+          curl -fsS -b galletas "$web/download/1" | cmp - nota.txt
+
+          tar -xzf "$nuevo" --strip-components=1
+          ./docker-update.sh --sin-pull
+          curl -fsS "$web/api/health" | grep -F "$v"
+          # Con la sesión de antes y entrando de nuevo.
+          curl -fsS -b galletas "$web/download/1" | cmp - nota.txt
+          rm galletas
+          enviar /login -F username=prueba -F password=clave-de-ci-larga
+          curl -fsS -b galletas "$web/download/1" | cmp - nota.txt
+          test "$(docker ps -q --filter ancestor="ghcr.io/${GITHUB_REPOSITORY,,}:$v" | wc -l)" = 1
 
       - name: Log del contenedor
         if: always()

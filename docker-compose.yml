@@ -63,6 +63,10 @@ services:
       # Contiene uploads, app.db, secret_key y tls/estado.json (el estado del
       # HTTPS). Es lo que hay que respaldar, junto con el volumen de Caddy.
       - httpWebServer:/data
+      # Copias de seguridad. Sin tocar nada van a un volumen de Docker, en el
+      # mismo disco: para que protejan de una avería, pon en .env una carpeta de
+      # otro disco (BACKUP_HOST_DIR), que sea del usuario 1000.
+      - ${BACKUP_HOST_DIR:-copias}:/copias
       # Monta config.ini para poder cambiar los valores de fábrica sin
       # reconstruir la imagen. Para configurar una instalación concreta usa
       # .env, que además no se versiona.
@@ -146,6 +150,8 @@ volumes:
     # admiten mayúsculas, al contrario que los de imagen (ver "image:" arriba).
     external: true
     name: httpWebServer
+  copias:
+    name: httpWebServer-copias
   caddyData:
     # La clave de la CA. NO es external, al contrario que el de arriba, a
     # propósito: quien actualiza desde la 1.x ejecuta todavía el

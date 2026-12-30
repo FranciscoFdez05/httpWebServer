@@ -1,0 +1,47 @@
+    {% if nuevo %}
+      {# El token en claro solo existe en esta respuesta: al recargar o volver
+         a la página ya no se puede enseñar este QR. #}
+      <section class="form-box form-box-wide enlace-nuevo">
+        <h2>Enlace creado</h2>
+        {% if nuevo.opciones %}
+          {% if nuevo.opciones | length > 1 %}
+            <label>Dirección del servidor dentro del QR
+              <select id="enlace-origen">
+                {% for o in nuevo.opciones %}
+                  <option value="{{ loop.index0 }}">{{ o.origen }}</option>
+                {% endfor %}
+              </select>
+            </label>
+          {% endif %}
+          {% for o in nuevo.opciones %}
+            <div class="qr-bloque{% if not loop.first %} hidden{% endif %}" data-enlace-opcion="{{ loop.index0 }}">
+              <img class="qr" src="{{ o.qr }}" width="222" height="222"
+                   alt="Código QR del enlace">
+              <div>
+                <p class="hint">
+                  Escanéalo con el móvil. Funciona sin iniciar sesión hasta
+                  <time datetime="{{ nuevo.expira }}" data-hora-local>{{ nuevo.expira[:16].replace('T', ' ') }} UTC</time>.
+                </p>
+                <div class="enlace-copiar">
+                  <input type="text" readonly value="{{ o.url }}" id="enlace-url-{{ loop.index0 }}"
+                         aria-label="Enlace" spellcheck="false">
+                  <button type="button" class="btn btn-small" data-action="copiar-enlace"
+                          data-campo="enlace-url-{{ loop.index0 }}">Copiar</button>
+                </div>
+              </div>
+            </div>
+          {% endfor %}
+          <p class="hint">
+            Este QR no se puede volver a mostrar: el servidor no guarda el enlace,
+            solo una huella para reconocerlo. Si lo pierdes, revócalo y crea otro.
+            Quien tenga el enlace puede usarlo: compártelo solo con quien deba tenerlo.
+          </p>
+        {% else %}
+          <p class="hint">
+            No se ha podido averiguar una dirección del servidor que funcione desde
+            otro aparato. Abre esta página por la IP de la red local del servidor
+            y crea el enlace de nuevo.
+          </p>
+        {% endif %}
+      </section>
+    {% endif %}

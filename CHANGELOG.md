@@ -6,6 +6,41 @@ y el versionado es [semántico](https://semver.org/lang/es/).
 `docker-update.sh` imprime la sección de la versión nueva al actualizar, así
 que el primer bloque `## [...]` de este fichero es lo que verá quien despliegue.
 
+## [2.4.0] - 2026-12-30
+
+### Cambiado
+- **Eliminar ya no libera el espacio al momento**: lo eliminado pasa a la
+  papelera, ocupa disco y cuenta para la cuota hasta que se vacía o caduca. Para
+  borrar al instante, como antes, pon a 0 los días de la papelera en *Ajustes*.
+- Al actualizar desde la 2.3.1, la base de datos se amplía sola y nadie pierde
+  la sesión. Se crea un volumen de Docker nuevo, `httpWebServer-copias`.
+- La imagen de Docker incluye los avisos de licencia de sus dependencias, en
+  `/app/THIRD-PARTY-NOTICES.txt`.
+
+### Añadido
+- **Papelera**: lo eliminado se puede recuperar durante 30 días, con sus permisos
+  y su carpeta. Al eliminar un usuario, sus archivos quedan ahí para la
+  administración. Los días se cambian en *Ajustes*; 0 la desactiva.
+- **Copias de seguridad** completas en *Ajustes → Copias de seguridad*: a mano o
+  cada cierto tiempo, a otro disco si se quiere, y restaurables con un comando.
+  Las automáticas vienen desactivadas, porque ocupan sitio. Para guardarlas en
+  otro disco, pon `BACKUP_HOST_DIR` en `.env` (ver `.env.example`).
+- **Descargar en ZIP** una carpeta o los archivos seleccionados.
+- **Subidas que se reanudan** solas tras un corte. Si se cierra la página, basta
+  con volver a elegir el mismo archivo antes de 24 horas.
+- **Verificación en dos pasos** con una aplicación de códigos, en *Mi cuenta*.
+- **Enlaces QR** con contraseña y con máximo de descargas.
+- **Enlaces de carpeta**: para descargarla entera o para que alguien sin cuenta
+  te envíe archivos sin ver lo que hay.
+- *Mi cuenta* permite cerrar la sesión en los demás aparatos.
+
+### Corregido
+- **Dos transferencias largas dejaban la web sin responder** en Docker hasta que
+  terminaban. Ahora se atienden a la vez.
+- **Cambiar la contraseña no cerraba las sesiones abiertas** en otros aparatos.
+  Tampoco cuando la reseteaba la administración. Es un fallo de seguridad:
+  conviene actualizar.
+
 ## [2.3.1] - 2026-12-22
 
 ### Añadido

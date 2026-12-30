@@ -1,0 +1,80 @@
+{% extends "panel.html" %}
+{% block title %}Copias de seguridad{% endblock %}
+{% block panel_content %}
+  <h1 class="panel-title">Copias de seguridad</h1>
+  <section class="card">
+    <div class="card-head">
+      <div class="card-title">
+        <div>
+          <h2>Estado</h2>
+          <p class="card-desc">Base de datos, archivos y ajustes. Lo que no cambia entre copias solo ocupa una vez.</p>
+        </div>
+      </div>
+      {% if cada %}
+        <span class="badge badge-public">Cada {{ cada }} h</span>
+      {% else %}
+        <span class="badge badge-private">Automáticas desactivadas</span>
+      {% endif %}
+    </div>
+    <div class="card-body">
+      {% if estado.error %}
+        <p class="flash flash-error">La última copia falló: {{ estado.error }}</p>
+      {% endif %}
+      {% if mismo_disco %}
+        <p class="flash flash-error">Las copias están en el mismo disco que los datos: no te
+          protegen si se avería. Elige una carpeta de otro disco con <code>BACKUP_HOST_DIR</code> en <code>.env</code>.</p>
+      {% endif %}
+      <dl class="status-list">
+        <div><dt>Última copia correcta</dt>
+          <dd>{% if estado.ultima_ok %}<time datetime="{{ estado.ultima_ok }}" data-hora-local>{{ estado.ultima_ok[:16].replace('T', ' ') }} UTC</time>{% else %}Ninguna{% endif %}</dd></div>
+        <div><dt>Ahora</dt>
+          <dd>{% if en_curso %}En marcha: {{ human_size(en_curso.hecho) }} de {{ human_size(en_curso.total) }}
+              {% elif pedida %}Pedida, a punto de empezar{% else %}En reposo{% endif %}</dd></div>
+        <div><dt>Se guardan en</dt><dd><code>{{ destino }}</code></dd></div>
+        <div><dt>Se conservan</dt><dd>{{ conservar }}</dd></div>
+      </dl>
+      <p class="hint"><strong>La clave maestra no va en la copia.</strong> Sin ella los archivos privados
+        no se pueden recuperar: guárdala aparte. En <a href="{{ url_for('adminCifrado') }}">Cifrado</a> dice dónde está.
+        Tampoco va la CA del HTTPS.</p>
+      <div class="card-actions">
+        <form method="post">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <button type="submit" class="btn"{% if en_curso or pedida %} disabled{% endif %}>Hacer una copia ahora</button>
+        </form>
+        <a class="btn btn-ghost" href="{{ url_for('admin_ajustes') }}">Cada cuánto y cuántas</a>
+      </div>
+    </div>
+  </section>
+
+  <section class="card">
+    <div class="card-head"><div class="card-title"><div>
+      <h2>Copias guardadas</h2>
+      <p class="card-desc">Se restauran desde el servidor, con la aplicación parada.</p>
+    </div></div></div>
+    {% if copias %}
+      <div class="table-wrap table-plain">
+        <table class="file-table">
+          <thead><tr><th>Copia</th><th>Fecha</th><th>Archivos</th><th>Tamaño</th></tr></thead>
+          <tbody>
+            {% for c in copias %}
+              <tr>
+                <td class="col-name"><code>{{ c.nombre }}</code></td>
+                <td><time datetime="{{ c.creada }}" data-hora-local>{{ c.creada[:16].replace('T', ' ') }} UTC</time></td>
+                <td>{{ c.archivos }}{% if c.faltan %} ({{ c.faltan }} no estaban en el disco){% endif %}</td>
+                <td>{{ human_size(c.bytes) }}</td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      <div class="card-body">
+        <p class="hint">Para restaurar, en la carpeta del proyecto:</p>
+        <pre class="comandos">docker compose stop httpwebserver
+docker compose run --rm httpwebserver python copias.py restaurar {{ copias[0].nombre }}
+docker compose start httpwebserver</pre>
+      </div>
+    {% else %}
+      <div class="card-body"><p class="hint">Todavía no hay ninguna.</p></div>
+    {% endif %}
+  </section>
+{% endblock %}
