@@ -1,0 +1,53 @@
+diff --git a/Dockerfile b/Dockerfile
+index 6c75819..dbbaf40 100644
+--- a/Dockerfile
++++ b/Dockerfile
+@@ -21,7 +21,7 @@ RUN { \
+             done; \
+     } > THIRD-PARTY-NOTICES.txt
+ 
+-COPY app.py accesos.py actualizacion.py ajustes.py carpetas.py cifrado.py copias.py doblefactor.py empaquetado.py enlaces.py estado.py gestion.py mantenimiento.py metadatos.py novedades.py papelera.py qr.py subidas.py tls.py healthcheck.py config.ini ./
++COPY app.py accesos.py actualizacion.py ajustes.py carpetas.py cifrado.py copias.py doblefactor.py empaquetado.py enlaces.py estado.py gestion.py mantenimiento.py metadatos.py novedades.py papelera.py qr.py subidas.py tls.py healthcheck.py gunicorn.conf.py config.ini ./
+ COPY templates/ templates/
+ COPY static/ static/
+ COPY docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
+diff --git a/app.py b/app.py
+index 1da36ba..dd001d8 100644
+--- a/app.py
++++ b/app.py
+@@ -4027,11 +4027,12 @@ log.info("Datos en %s (base de datos: %s)", DATA_DIR, DB_PATH)
+ # está usando la misma clave maestra, sin escribir la clave en el registro.
+ log.info("Cifrado de archivos privados activo (huella de la clave: %s)",
+          cifrado.huellaClave(CLAVE_MAESTRA))
+-# Reaplica en Caddy el HTTPS guardado (solo con Docker); en un hilo para no
+-# retrasar el arranque ni depender de que el proxy ya esté escuchando.
+-TLS.convergerEnSegundoPlano()
+ 
+ if __name__ == "__main__":
++    # Reaplica en Caddy el HTTPS guardado; en un hilo para no retrasar el
++    # arranque ni depender de que el proxy ya esté escuchando. En Docker lo
++    # lanza gunicorn.conf.py: aquí arriba no puede ir (ver ese fichero).
++    TLS.convergerEnSegundoPlano()
+     # El servidor de desarrollo de Flask es de un solo hilo y limita el
+     # rendimiento en subidas grandes por LAN. waitress maneja varias
+     # conexiones en paralelo con hilos, sin capar el ancho de banda.
+diff --git a/gunicorn.conf.py b/gunicorn.conf.py
+new file mode 100644
+index 0000000..6b79f19
+--- /dev/null
++++ b/gunicorn.conf.py
+@@ -0,0 +1,14 @@
++"""Ganchos de Gunicorn. Lo lee solo, por el nombre, al arrancar en /app."""
++
++
++def post_worker_init(worker):
++    """Reaplica en Caddy el HTTPS guardado, una vez y desde un worker ya creado.
++
++    No puede hacerse al importar app.py: con --preload eso ocurre antes del
++    fork, y un worker creado mientras el hilo trabaja hereda bloqueados los
++    cerrojos que el hilo tuviera cogidos. Se quedaba colgado para siempre en la
++    primera petición que calculase un hash.
++    """
++    if worker.age == 1:     # solo el primero; los que lo sustituyan, no
++        import app
++        app.TLS.convergerEnSegundoPlano()
