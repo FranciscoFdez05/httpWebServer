@@ -1,0 +1,39 @@
+name: Diagnostico
+on:
+  push:
+    branches: [diagnostico-ci]
+jobs:
+  probar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        version: ["2.3.1", "2.4.0"]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Probar
+        run: |
+          img=ghcr.io/franciscofdez05/httpwebserver
+          if [ ${{ matrix.version }} = 2.4.0 ]; then
+            docker build -q -t $img:2.4.0 . ; sh tools/paquete/empaquetar.sh 2.4.0 $img; tar -xzf dist/*.tar.gz
+          else
+            curl -fsSL https://github.com/FranciscoFdez05/httpWebServer/releases/download/v2.3.1/httpwebserver-docker-2.3.1.tar.gz | tar -xz
+          fi
+          cd httpwebserver-docker; ./docker-up.sh | tail -3; sleep 5; set +e
+          ip=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' httpWebServer)
+          curl --version | head -1
+          for web in http://localhost:7080 http://$ip:7080; do for modo in urlencoded multipart; do
+            echo "=================== $web $modo"; rm -f g p
+            curl -sS -m 10 -b g -c g -o p -w '%{http_code}\n' $web/setup; ls -la p; grep -c csrf_token p
+            t=$(sed -n 's/.*name="csrf_token" value="\([^"]*\)".*/\1/p' p | head -n 1); echo "token ${#t}"
+            if [ $modo = multipart ]; then a="-F"; else a="--data-urlencode"; fi
+            curl -v -sS -m 15 -b g -c g -o r $a "csrf_token=$t" $a username=x $a password=corta $a confirm_password=corta $web/setup 2>&1 | grep -v -i cookie
+          done; done
+          echo "=================== alta por Caddy"; rm -f g
+          t=$(curl -sS -m 10 -b g -c g http://localhost:7080/setup | sed -n 's/.*name="csrf_token" value="\([^"]*\)".*/\1/p' | head -n 1)
+          curl -v -sS -m 40 -b g -c g -o r -F "csrf_token=$t" -F username=prueba -F password=clave-de-ci-larga -F confirm_password=clave-de-ci-larga http://localhost:7080/setup 2>&1 | grep -v -i cookie &
+          sleep 8
+          for p in $(docker top httpWebServer -eo pid | tail -n +2); do echo "--- $p"; sudo cat /proc/$p/wchan /proc/$p/syscall; echo; done
+          pip install -q py-spy; for p in $(docker top httpWebServer -eo pid,args | awk '/gunicorn/{print $1}'); do sudo "$(which py-spy)" dump --pid $p; done
+          wait; docker logs httpWebServer 2>&1 | tail -40; docker logs httpWebServer-caddy 2>&1 | tail -25
